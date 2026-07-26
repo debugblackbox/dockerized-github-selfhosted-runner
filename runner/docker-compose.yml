@@ -41,7 +41,7 @@ services:
 
     # Prevent a runaway runner from consuming all memory on the host
     deploy:
-      replicas: 2
+      replicas: 1
       resources:
         limits:
           cpus: "2.0" # max 1 core per runner — adjust to taste
