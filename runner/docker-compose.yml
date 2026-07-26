@@ -44,8 +44,8 @@ services:
       replicas: 1
       resources:
         limits:
-          cpus: "1.0" # max 1 core per runner — adjust to taste
-          memory: 2g
+          cpus: "2.0" # max 1 core per runner — adjust to taste
+          memory: 4g
         reservations:
           cpus: "0.25" # guaranteed 0.25 cores at minimum
           memory: 512m
