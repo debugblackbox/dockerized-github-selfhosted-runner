@@ -57,6 +57,8 @@ rc_fetch_token() {
       ;;
   esac
 
+  # Failure detection relies on pipefail: curl's exit code must propagate through jq.
+  # Do not split this into two steps; that would lose curl-failure detection.
   token=$(curl -fsSL \
     -X POST \
     -H "Accept: application/vnd.github+json" \

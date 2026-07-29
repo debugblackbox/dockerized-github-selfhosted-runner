@@ -111,3 +111,12 @@ teardown() {
   run rc_fetch_token registration
   [ "$status" -eq 1 ]
 }
+
+@test "rc_fetch_token emits the token with no trailing newline" {
+  rc_derive_urls
+  # `run` strips trailing newlines, so capture directly and append a sentinel:
+  # a stray newline from the function would show up before the X.
+  local captured
+  captured="$(rc_fetch_token registration; printf 'X')"
+  [ "$captured" = "STUBTOKENX" ]
+}
