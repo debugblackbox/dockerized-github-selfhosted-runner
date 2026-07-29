@@ -120,3 +120,34 @@ teardown() {
   captured="$(rc_fetch_token registration; printf 'X')"
   [ "$captured" = "STUBTOKENX" ]
 }
+
+@test "rc_default_labels starts with self-hosted and has three fields" {
+  run rc_default_labels
+  [ "$status" -eq 0 ]
+  [[ "$output" == "self-hosted,"* ]]
+  [ "$(echo "$output" | tr ',' '\n' | wc -l | tr -d ' ')" = "3" ]
+}
+
+@test "rc_default_labels maps Darwin to macOS" {
+  uname() { [ "${1:-}" = "-s" ] && echo Darwin || echo arm64; }
+  run rc_default_labels
+  [ "$output" = "self-hosted,macOS,arm64" ]
+}
+
+@test "rc_default_labels maps Linux and x86_64 to linux and x64" {
+  uname() { [ "${1:-}" = "-s" ] && echo Linux || echo x86_64; }
+  run rc_default_labels
+  [ "$output" = "self-hosted,linux,x64" ]
+}
+
+@test "rc_default_labels maps aarch64 to arm64" {
+  uname() { [ "${1:-}" = "-s" ] && echo Linux || echo aarch64; }
+  run rc_default_labels
+  [ "$output" = "self-hosted,linux,arm64" ]
+}
+
+@test "rc_default_labels lowercases an unrecognised OS" {
+  uname() { [ "${1:-}" = "-s" ] && echo FreeBSD || echo amd64; }
+  run rc_default_labels
+  [ "$output" = "self-hosted,freebsd,x64" ]
+}

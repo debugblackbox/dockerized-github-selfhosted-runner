@@ -72,3 +72,26 @@ rc_fetch_token() {
 
   printf '%s' "${token}"
 }
+
+# Print the default label set for the current host: self-hosted,<os>,<arch>
+# Uses `case` and `tr` rather than associative arrays or ${var,,} so this
+# runs on macOS's bash 3.2.
+rc_default_labels() {
+  local os
+  local arch
+
+  case "$(uname -s)" in
+    Darwin) os="macOS" ;;
+    Linux)  os="linux" ;;
+    *)      os="$(uname -s | tr '[:upper:]' '[:lower:]')" ;;
+  esac
+
+  case "$(uname -m)" in
+    x86_64|amd64)  arch="x64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    armv7l|arm)    arch="arm" ;;
+    *)             arch="$(uname -m)" ;;
+  esac
+
+  printf 'self-hosted,%s,%s' "${os}" "${arch}"
+}
