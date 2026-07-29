@@ -4,6 +4,8 @@ docs
 tests
 LICENSE
 README.md
+.superpowers
+.claude
 **/.env
 **/.env.*
 !**/.env.example

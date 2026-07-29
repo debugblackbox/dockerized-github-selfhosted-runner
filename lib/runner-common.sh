@@ -98,10 +98,13 @@ rc_default_labels() {
 
 # Delete the runner's local registration files. Always succeeds.
 rc__rm_config_files() {
-  rm -f "${RUNNER_HOME}/.runner" \
-        "${RUNNER_HOME}/.credentials" \
-        "${RUNNER_HOME}/.credentials_rsa" \
-        "${RUNNER_HOME}/.runner_migrated"
+  # Filenames verified against actions-runner 2.332.0: the runner writes
+  # .credentials_rsaparams (its plaintext RSA private key) and
+  # .credentials_migrated. There is no .credentials_rsa. The glob covers all
+  # current and future .credentials* variants so this cannot drift again.
+  rm -f "${RUNNER_HOME}"/.runner \
+        "${RUNNER_HOME}"/.runner_migrated \
+        "${RUNNER_HOME}"/.credentials*
   return 0
 }
 
@@ -113,7 +116,7 @@ rc__rm_config_files() {
 rc_deregister() {
   local remove_token
   if remove_token=$(rc_fetch_token remove); then
-    ( cd "${RUNNER_HOME}" && ./config.sh remove --token "${remove_token}" ) >/dev/null 2>&1 || true
+    ( cd "${RUNNER_HOME}" && ./config.sh remove --token "${remove_token}" ) >/dev/null || true
   else
     echo "[runner] WARN: could not fetch a remove token — deleting config files directly." >&2
   fi
@@ -137,19 +140,39 @@ rc_clear_stale_config() {
   rc_deregister
 }
 
-# Remove and recreate the runner work directory, giving each job a clean
-# workspace. Refuses obviously dangerous paths rather than trusting the caller.
-#   $1 — path (defaults to $RUNNER_WORKDIR)
+# Clear the runner work directory so each job starts from a clean workspace,
+# while preserving the runner's own caches.
+#
+# _actions (downloaded action repos) and _tool (RUNNER_TOOL_CACHE) live inside
+# the work directory but must survive: ephemeral runners restart after every
+# job, so deleting them would make every job re-download its actions and
+# re-install its toolchains.
+#
+#   $1 — absolute path (defaults to $RUNNER_WORKDIR)
+#
+# Refuses anything that is not a plausible absolute work directory. This runs
+# `rm -rf` on a caller-supplied path, so the guard is the important part.
 rc_wipe_workspace() {
   local workdir="${1:-${RUNNER_WORKDIR:-}}"
+  local entry
 
-  if [ -z "${workdir}" ] || [ "${workdir}" = "/" ]; then
-    echo "[runner] ERROR: refusing to wipe workspace path '${workdir}'" >&2
-    return 1
-  fi
+  case "${workdir}" in
+    ""|"/")   echo "[runner] ERROR: refusing to wipe workspace path '${workdir}'" >&2; return 1 ;;
+    *..*)     echo "[runner] ERROR: refusing workspace path containing '..': '${workdir}'" >&2; return 1 ;;
+    /*/*)     ;;
+    *)        echo "[runner] ERROR: workspace path must be absolute with at least two components: '${workdir}'" >&2; return 1 ;;
+  esac
 
-  rm -rf "${workdir}"
   mkdir -p "${workdir}"
+
+  echo "[runner] Clearing workspace ${workdir} (preserving _actions and _tool) …"
+  for entry in "${workdir}"/* "${workdir}"/.[!.]*; do
+    [ -e "${entry}" ] || continue
+    case "${entry##*/}" in
+      _actions|_tool) continue ;;
+    esac
+    rm -rf "${entry}"
+  done
 }
 
 # Sleep for min(2^attempt, 300) seconds so a persistent failure (expired PAT,
@@ -183,8 +206,8 @@ rc_backoff() {
 
 # Register the runner with GitHub as a single-use (ephemeral) runner.
 #   $1 — runner name as shown in the GitHub UI
-# Returns 1 if no registration token can be obtained; otherwise propagates
-# config.sh's exit status.
+# Returns 1 if no runner name is given, or if no registration token can be
+# obtained; otherwise propagates config.sh's exit status.
 rc_configure() {
   if [ -z "${1:-}" ]; then
     echo "[runner] ERROR: rc_configure requires a runner name" >&2

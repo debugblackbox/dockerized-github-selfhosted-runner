@@ -7,6 +7,7 @@
 load 'helpers/setup'
 
 setup() {
+  set -o pipefail
   rc_test_setup
 
   # Stub run.sh: exits non-zero, mimicking a server-side teardown.

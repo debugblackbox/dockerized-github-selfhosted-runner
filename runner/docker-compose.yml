@@ -26,7 +26,10 @@ services:
       GITHUB_PAT: ${GITHUB_PAT}
 
       # Optional overrides
-      RUNNER_LABELS: ${RUNNER_LABELS:-self-hosted,linux,arm64}
+      # Leave empty to let rc_default_labels derive self-hosted,<os>,<arch>
+      # from the host at container start (rc_configure uses the `:-` colon
+      # form, so an empty value here correctly falls through to that).
+      RUNNER_LABELS: ${RUNNER_LABELS:-}
       RUNNER_GROUP: ${RUNNER_GROUP:-Default}
       RUNNER_WORKDIR: ${RUNNER_WORKDIR:-/tmp/_work}
 

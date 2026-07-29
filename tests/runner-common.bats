@@ -3,6 +3,7 @@
 load 'helpers/setup'
 
 setup() {
+  set -o pipefail
   rc_test_setup
   # shellcheck source=/dev/null
   source "${BATS_TEST_DIRNAME}/../lib/runner-common.sh"
@@ -58,9 +59,12 @@ teardown() {
 }
 
 @test "sourcing the library twice is a no-op" {
+  # Override a function, re-source, and assert the override SURVIVED —
+  # which is only true if the guard made the second source return early.
+  rc_require_env() { return 42; }
   source "${BATS_TEST_DIRNAME}/../lib/runner-common.sh"
   run rc_require_env
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 42 ]
 }
 
 @test "rc_fetch_token returns the registration token" {
@@ -222,11 +226,26 @@ BROKEN
 
 @test "rc_deregister removes config files unconditionally" {
   rc_derive_urls
-  touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials_rsa"
+  touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials_rsaparams"
   run rc_deregister
   [ "$status" -eq 0 ]
   [ ! -f "${RUNNER_HOME}/.runner" ]
-  [ ! -f "${RUNNER_HOME}/.credentials_rsa" ]
+  [ ! -f "${RUNNER_HOME}/.credentials_rsaparams" ]
+}
+
+@test "rc__rm_config_files removes every runner state file" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner" \
+        "${RUNNER_HOME}/.runner_migrated" \
+        "${RUNNER_HOME}/.credentials" \
+        "${RUNNER_HOME}/.credentials_rsaparams" \
+        "${RUNNER_HOME}/.credentials_migrated"
+  rc__rm_config_files
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+  [ ! -f "${RUNNER_HOME}/.runner_migrated" ]
+  [ ! -f "${RUNNER_HOME}/.credentials" ]
+  [ ! -f "${RUNNER_HOME}/.credentials_rsaparams" ]
+  [ ! -f "${RUNNER_HOME}/.credentials_migrated" ]
 }
 
 @test "rc_deregister succeeds when the runner is already gone" {
@@ -298,6 +317,31 @@ BROKEN
   run rc_wipe_workspace ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"refusing"* ]]
+}
+
+@test "rc_wipe_workspace refuses a path containing .." {
+  run rc_wipe_workspace "${RC_TESTDIR}/_work/../escape"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"refusing"* ]]
+}
+
+@test "rc_wipe_workspace preserves _actions and _tool while removing other entries" {
+  export RUNNER_WORKDIR="${RC_TESTDIR}/_work"
+  mkdir -p "${RUNNER_WORKDIR}/_actions/some-action"
+  mkdir -p "${RUNNER_WORKDIR}/_tool/node/18"
+  mkdir -p "${RUNNER_WORKDIR}/my-repo"
+  mkdir -p "${RUNNER_WORKDIR}/_temp"
+  touch "${RUNNER_WORKDIR}/_actions/some-action/action.yml"
+  touch "${RUNNER_WORKDIR}/_tool/node/18/node"
+  touch "${RUNNER_WORKDIR}/my-repo/file.txt"
+  touch "${RUNNER_WORKDIR}/_temp/scratch.txt"
+
+  run rc_wipe_workspace
+  [ "$status" -eq 0 ]
+  [ -f "${RUNNER_WORKDIR}/_actions/some-action/action.yml" ]
+  [ -f "${RUNNER_WORKDIR}/_tool/node/18/node" ]
+  [ ! -e "${RUNNER_WORKDIR}/my-repo" ]
+  [ ! -e "${RUNNER_WORKDIR}/_temp" ]
 }
 
 @test "rc_backoff sleeps 2 seconds on attempt 1" {

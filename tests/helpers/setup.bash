@@ -26,7 +26,10 @@ rc_test_setup() {
 printf '%s\n' "$*" >> "${RC_STUB_CONFIG_LOG:-/dev/null}"
 
 if [ "${1:-}" = "remove" ]; then
-  rm -f .runner .credentials .credentials_rsa .runner_migrated
+  # Deliberately narrow: deletes only what the real config.sh remove would.
+  # If this also removed .credentials_rsaparams / .credentials_migrated it
+  # would mask rc__rm_config_files and make its tests vacuous.
+  rm -f .runner .credentials
   exit 0
 fi
 
