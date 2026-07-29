@@ -324,3 +324,28 @@ BROKEN
   run cat "${RC_STUB_SLEEP_LOG}"
   [ "$output" = "2" ]
 }
+
+@test "rc_backoff caps at 300 when the exponent would overflow" {
+  rc_backoff 63
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "300" ]
+}
+
+@test "rc_backoff caps at 300 when the exponent would wrap to a small value" {
+  rc_backoff 64
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "300" ]
+}
+
+@test "rc_backoff treats a negative attempt as attempt 0" {
+  run rc_backoff -1
+  [ "$status" -eq 0 ]
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "1" ]
+}
+
+@test "rc_backoff reports the caller's attempt number, not the clamped one" {
+  run rc_backoff 64
+  [[ "$output" == *"(attempt 64)"* ]]
+  [[ "$output" == *"Backing off 300s"* ]]
+}
