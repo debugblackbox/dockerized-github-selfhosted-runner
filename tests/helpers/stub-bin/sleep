@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Test stub for sleep. Records the duration instead of waiting.
+printf '%s\n' "${1:-0}" >> "${RC_STUB_SLEEP_LOG:-/dev/null}"

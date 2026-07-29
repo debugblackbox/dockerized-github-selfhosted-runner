@@ -1,0 +1,43 @@
+# shellcheck shell=bash
+# Shared registration lifecycle for GitHub Actions self-hosted runners.
+#
+# SOURCE this file; never execute it. Targets bash 3.2 (macOS system bash) —
+# no associative arrays, no ${var^^}, no mapfile. See
+# docs/superpowers/specs/2026-07-30-multi-os-runners-design.md
+#
+# Callers must set: GITHUB_OWNER, GITHUB_REPO, GITHUB_PAT, RUNNER_HOME
+# and must call rc_derive_urls before any function that reaches the API.
+#
+# Public functions are rc_*; internal helpers are rc__*.
+
+# Guard against double-sourcing.
+if [ -n "${RC_COMMON_SOURCED:-}" ]; then
+  return 0
+fi
+RC_COMMON_SOURCED=1
+
+# Validate the environment every other function depends on. Uses ${var:?}
+# so the failure message names the offending variable.
+# GITHUB_REPO uses ${var?} (no colon) because an EMPTY value is legal —
+# it selects an org-level runner — but an unset one is a mistake.
+rc_require_env() {
+  : "${GITHUB_OWNER:?GITHUB_OWNER is required (e.g. my-org or my-user)}"
+  : "${GITHUB_REPO?GITHUB_REPO is required (empty string for an org-level runner)}"
+  : "${GITHUB_PAT:?GITHUB_PAT (Personal Access Token) is required}"
+  : "${RUNNER_HOME:?RUNNER_HOME is required (path to the actions-runner directory)}"
+}
+
+# Set RC_REGISTRATION_URL and RC_TOKEN_API_BASE from the owner/repo pair.
+# Token endpoints are formed by appending /registration-token or /remove-token.
+# shellcheck disable=SC2034  # sourced library: these globals are consumed by
+# functions added in later tasks (rc_fetch_token, rc_configure, ...) and by
+# the bats tests, none of which shellcheck sees when linting this file alone.
+rc_derive_urls() {
+  if [ -n "${GITHUB_REPO}" ]; then
+    RC_REGISTRATION_URL="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}"
+    RC_TOKEN_API_BASE="https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/actions/runners"
+  else
+    RC_REGISTRATION_URL="https://github.com/${GITHUB_OWNER}"
+    RC_TOKEN_API_BASE="https://api.github.com/orgs/${GITHUB_OWNER}/actions/runners"
+  fi
+}
