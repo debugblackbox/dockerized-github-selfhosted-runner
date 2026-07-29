@@ -16,7 +16,7 @@
 - **Must work under `set -euo pipefail`.** Every function that signals failure by return code must be called in a conditional context. Never end a function with a bare `[[ test ]] && assignment` — a false test returns non-zero and trips `errexit`.
 - **No new runtime dependencies.** `curl` and `jq` only; both already in the image.
 - **No test touches the GitHub API.** `curl`, `sleep`, and `config.sh` are stubbed.
-- **Linux behaviour must not change.** The observable log output and lifecycle stay as they are after commit `b85e38c`.
+- **No change to the Linux registration lifecycle or log output format** beyond what is listed below. The sequence and messages stay as they are after commit `b85e38c`. **Workspace wiping is a new, intended behaviour** shared by all three platforms: `/tmp/_work` is cleared before each registration, where previously stale build output survived a container restart.
 - **`stat -c` is GNU-only.** It stays in `entrypoint.sh` (container-only). Never put `stat` in the shared library.
 - **Function prefix:** public `rc_`, private `rc__` (double underscore).
 - **Spec:** `docs/superpowers/specs/2026-07-30-multi-os-runners-design.md` — section 4 defines the contract.
@@ -704,12 +704,16 @@ rc__rm_config_files() {
 }
 
 # Best-effort deregistration from GitHub, followed by local file removal.
+# This is the SINGLE deregistration path — rc_clear_stale_config delegates
+# here rather than repeating the token fetch and config.sh call.
 # Always returns 0: by the time this runs the runner may already be gone
 # server-side, which is the normal case and must not trip errexit.
 rc_deregister() {
   local remove_token
   if remove_token=$(rc_fetch_token remove); then
     ( cd "${RUNNER_HOME}" && ./config.sh remove --token "${remove_token}" ) >/dev/null 2>&1 || true
+  else
+    echo "[runner] WARN: could not fetch a remove token — deleting config files directly." >&2
   fi
   rc__rm_config_files
 }
@@ -728,15 +732,7 @@ rc_clear_stale_config() {
   fi
 
   echo "[runner] Stale local config found — clearing it before reconfiguring …"
-
-  local remove_token
-  if remove_token=$(rc_fetch_token remove); then
-    ( cd "${RUNNER_HOME}" && ./config.sh remove --token "${remove_token}" ) >/dev/null 2>&1 || true
-  else
-    echo "[runner] WARN: could not fetch a remove token — deleting config files directly." >&2
-  fi
-
-  rc__rm_config_files
+  rc_deregister
 }
 ```
 
