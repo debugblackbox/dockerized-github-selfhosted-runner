@@ -232,8 +232,15 @@ BROKEN
 @test "rc_deregister succeeds when the runner is already gone" {
   rc_derive_urls
   export RC_STUB_CURL_FAIL=1
+  touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials"
   run rc_deregister
   [ "$status" -eq 0 ]
+  # Proves the remove-token fetch was genuinely attempted and failed,
+  # rather than the function short-circuiting.
+  [[ "$output" == *"could not fetch a remove token"* ]]
+  # Proves cleanup still ran despite the failed fetch.
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+  [ ! -f "${RUNNER_HOME}/.credentials" ]
 }
 
 @test "rc_clear_stale_config leaves a reconfigurable runner home" {
@@ -243,4 +250,13 @@ BROKEN
   run env -C "${RUNNER_HOME}" ./config.sh --unattended
   [ "$status" -eq 0 ]
   [[ "$output" != *"already configured"* ]]
+}
+
+@test "rc_deregister passes the fetched remove token to config.sh" {
+  rc_derive_urls
+  export RC_STUB_CURL_TOKEN="RM-TOKEN-9"
+  touch "${RUNNER_HOME}/.runner"
+  rc_deregister
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"remove --token RM-TOKEN-9"* ]]
 }
