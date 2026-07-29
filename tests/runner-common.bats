@@ -260,3 +260,67 @@ BROKEN
   run cat "${RC_STUB_CONFIG_LOG}"
   [[ "$output" == *"remove --token RM-TOKEN-9"* ]]
 }
+
+@test "rc_wipe_workspace recreates the directory empty" {
+  export RUNNER_WORKDIR="${RC_TESTDIR}/_work"
+  mkdir -p "${RUNNER_WORKDIR}/leftover"
+  touch "${RUNNER_WORKDIR}/leftover/artifact.txt"
+  run rc_wipe_workspace
+  [ "$status" -eq 0 ]
+  [ -d "${RUNNER_WORKDIR}" ]
+  [ ! -e "${RUNNER_WORKDIR}/leftover" ]
+}
+
+@test "rc_wipe_workspace creates the directory when absent" {
+  export RUNNER_WORKDIR="${RC_TESTDIR}/brand-new"
+  run rc_wipe_workspace
+  [ "$status" -eq 0 ]
+  [ -d "${RC_TESTDIR}/brand-new" ]
+}
+
+@test "rc_wipe_workspace accepts an explicit path argument" {
+  local target="${RC_TESTDIR}/explicit"
+  mkdir -p "${target}/junk"
+  run rc_wipe_workspace "${target}"
+  [ "$status" -eq 0 ]
+  [ ! -e "${target}/junk" ]
+}
+
+@test "rc_wipe_workspace refuses the root directory" {
+  run rc_wipe_workspace "/"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"refusing"* ]]
+  [ -d /etc ]
+}
+
+@test "rc_wipe_workspace refuses an empty path" {
+  unset RUNNER_WORKDIR
+  run rc_wipe_workspace ""
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"refusing"* ]]
+}
+
+@test "rc_backoff sleeps 2 seconds on attempt 1" {
+  run rc_backoff 1
+  [ "$status" -eq 0 ]
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "2" ]
+}
+
+@test "rc_backoff grows exponentially" {
+  rc_backoff 3
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "8" ]
+}
+
+@test "rc_backoff caps at 300 seconds" {
+  rc_backoff 20
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "300" ]
+}
+
+@test "rc_backoff defaults to attempt 1" {
+  rc_backoff
+  run cat "${RC_STUB_SLEEP_LOG}"
+  [ "$output" = "2" ]
+}

@@ -136,3 +136,33 @@ rc_clear_stale_config() {
   echo "[runner] Stale local config found — clearing it before reconfiguring …"
   rc_deregister
 }
+
+# Remove and recreate the runner work directory, giving each job a clean
+# workspace. Refuses obviously dangerous paths rather than trusting the caller.
+#   $1 — path (defaults to $RUNNER_WORKDIR)
+rc_wipe_workspace() {
+  local workdir="${1:-${RUNNER_WORKDIR:-}}"
+
+  if [ -z "${workdir}" ] || [ "${workdir}" = "/" ]; then
+    echo "[runner] ERROR: refusing to wipe workspace path '${workdir}'" >&2
+    return 1
+  fi
+
+  rm -rf "${workdir}"
+  mkdir -p "${workdir}"
+}
+
+# Sleep for min(2^attempt, 300) seconds so a persistent failure (expired PAT,
+# GitHub 5xx) degrades gracefully instead of hammering the API.
+#   $1 — attempt number, 1-based
+rc_backoff() {
+  local attempt="${1:-1}"
+  local delay=$(( 1 << attempt ))
+
+  if [ "${delay}" -gt 300 ]; then
+    delay=300
+  fi
+
+  echo "[runner] Backing off ${delay}s (attempt ${attempt}) …"
+  sleep "${delay}"
+}
