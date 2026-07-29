@@ -95,3 +95,44 @@ rc_default_labels() {
 
   printf 'self-hosted,%s,%s' "${os}" "${arch}"
 }
+
+# Delete the runner's local registration files. Always succeeds.
+rc__rm_config_files() {
+  rm -f "${RUNNER_HOME}/.runner" \
+        "${RUNNER_HOME}/.credentials" \
+        "${RUNNER_HOME}/.credentials_rsa" \
+        "${RUNNER_HOME}/.runner_migrated"
+  return 0
+}
+
+# Best-effort deregistration from GitHub, followed by local file removal.
+# This is the SINGLE deregistration path — rc_clear_stale_config delegates
+# here rather than repeating the token fetch and config.sh call.
+# Always returns 0: by the time this runs the runner may already be gone
+# server-side, which is the normal case and must not trip errexit.
+rc_deregister() {
+  local remove_token
+  if remove_token=$(rc_fetch_token remove); then
+    ( cd "${RUNNER_HOME}" && ./config.sh remove --token "${remove_token}" ) >/dev/null 2>&1 || true
+  else
+    echo "[runner] WARN: could not fetch a remove token — deleting config files directly." >&2
+  fi
+  rc__rm_config_files
+}
+
+# Clear leftover local config from a previous container/process life.
+#
+# An --ephemeral runner is single-use: it exits after one job, or when GitHub
+# tears it down server-side. A restart reuses the same filesystem, so .runner
+# and .credentials survive — and config.sh refuses to run when they exist
+# ("Cannot configure the runner because it is already configured"). --replace
+# does not help: it resolves a server-side name collision, and the local check
+# happens first. So every start must begin from a clean slate.
+rc_clear_stale_config() {
+  if [ ! -f "${RUNNER_HOME}/.runner" ]; then
+    return 0
+  fi
+
+  echo "[runner] Stale local config found — clearing it before reconfiguring …"
+  rc_deregister
+}

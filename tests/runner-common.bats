@@ -172,3 +172,75 @@ teardown() {
   run rc_default_labels
   [ "$output" = "self-hosted,linux,riscv64" ]
 }
+
+@test "rc_clear_stale_config is a no-op when no .runner exists" {
+  rc_derive_urls
+  run rc_clear_stale_config
+  [ "$status" -eq 0 ]
+  [ ! -f "${RC_STUB_CURL_LOG}" ]
+}
+
+@test "rc_clear_stale_config removes stale config files" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials"
+  run rc_clear_stale_config
+  [ "$status" -eq 0 ]
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+  [ ! -f "${RUNNER_HOME}/.credentials" ]
+}
+
+@test "rc_clear_stale_config announces what it is doing" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner"
+  run rc_clear_stale_config
+  [[ "$output" == *"Stale local config found"* ]]
+}
+
+@test "rc_clear_stale_config still deletes files when the remove token fails" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials"
+  export RC_STUB_CURL_FAIL=1
+  run rc_clear_stale_config
+  [ "$status" -eq 0 ]
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+  [[ "$output" == *"could not fetch a remove token"* ]]
+}
+
+@test "rc_clear_stale_config succeeds when config.sh remove fails" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner"
+  cat > "${RUNNER_HOME}/config.sh" <<'BROKEN'
+#!/usr/bin/env bash
+echo "runner not found" >&2
+exit 1
+BROKEN
+  chmod +x "${RUNNER_HOME}/config.sh"
+  run rc_clear_stale_config
+  [ "$status" -eq 0 ]
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+}
+
+@test "rc_deregister removes config files unconditionally" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials_rsa"
+  run rc_deregister
+  [ "$status" -eq 0 ]
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+  [ ! -f "${RUNNER_HOME}/.credentials_rsa" ]
+}
+
+@test "rc_deregister succeeds when the runner is already gone" {
+  rc_derive_urls
+  export RC_STUB_CURL_FAIL=1
+  run rc_deregister
+  [ "$status" -eq 0 ]
+}
+
+@test "rc_clear_stale_config leaves a reconfigurable runner home" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner"
+  rc_clear_stale_config
+  run env -C "${RUNNER_HOME}" ./config.sh --unattended
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"already configured"* ]]
+}
