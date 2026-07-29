@@ -1027,7 +1027,15 @@ Append to `lib/runner-common.sh`:
 # Returns 1 if no registration token can be obtained; otherwise propagates
 # config.sh's exit status.
 rc_configure() {
-  local name="${1:?rc_configure requires a runner name}"
+  # An explicit guard, not ${1:?...}: this function signals failure by return
+  # code, and ${var:?} aborts the whole shell under `set -e` instead of
+  # returning — which would kill a caller that wrapped the call in a conditional.
+  if [ -z "${1:-}" ]; then
+    echo "[runner] ERROR: rc_configure requires a runner name" >&2
+    return 1
+  fi
+
+  local name="$1"
   local token
   local labels
 
