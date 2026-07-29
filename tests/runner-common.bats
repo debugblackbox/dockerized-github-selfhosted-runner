@@ -62,3 +62,52 @@ teardown() {
   run rc_require_env
   [ "$status" -eq 0 ]
 }
+
+@test "rc_fetch_token returns the registration token" {
+  rc_derive_urls
+  run rc_fetch_token registration
+  [ "$status" -eq 0 ]
+  [ "$output" = "STUBTOKEN" ]
+}
+
+@test "rc_fetch_token hits the registration-token endpoint" {
+  rc_derive_urls
+  rc_fetch_token registration
+  run cat "${RC_STUB_CURL_LOG}"
+  [[ "$output" == *"/actions/runners/registration-token"* ]]
+}
+
+@test "rc_fetch_token hits the remove-token endpoint" {
+  rc_derive_urls
+  rc_fetch_token remove
+  run cat "${RC_STUB_CURL_LOG}"
+  [[ "$output" == *"/actions/runners/remove-token"* ]]
+}
+
+@test "rc_fetch_token rejects an unknown kind" {
+  rc_derive_urls
+  run rc_fetch_token banana
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"banana"* ]]
+}
+
+@test "rc_fetch_token fails when curl fails" {
+  rc_derive_urls
+  export RC_STUB_CURL_FAIL=1
+  run rc_fetch_token registration
+  [ "$status" -eq 1 ]
+}
+
+@test "rc_fetch_token fails when the API returns a null token" {
+  rc_derive_urls
+  export RC_STUB_CURL_BODY='{"token":null}'
+  run rc_fetch_token registration
+  [ "$status" -eq 1 ]
+}
+
+@test "rc_fetch_token fails when the response has no token field" {
+  rc_derive_urls
+  export RC_STUB_CURL_BODY='{"message":"Bad credentials"}'
+  run rc_fetch_token registration
+  [ "$status" -eq 1 ]
+}

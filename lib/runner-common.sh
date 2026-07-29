@@ -41,3 +41,32 @@ rc_derive_urls() {
     RC_TOKEN_API_BASE="https://api.github.com/orgs/${GITHUB_OWNER}/actions/runners"
   fi
 }
+
+# Fetch a short-lived runner token from the GitHub API.
+#   $1 — "registration" (to join) or "remove" (to deregister)
+# Prints the token on stdout. Returns 1 on API/parse failure, 2 on bad input.
+rc_fetch_token() {
+  local kind="${1:-}"
+  local token
+
+  case "${kind}" in
+    registration|remove) ;;
+    *)
+      echo "[runner] rc_fetch_token: expected 'registration' or 'remove', got '${kind}'" >&2
+      return 2
+      ;;
+  esac
+
+  token=$(curl -fsSL \
+    -X POST \
+    -H "Accept: application/vnd.github+json" \
+    -H "Authorization: Bearer ${GITHUB_PAT}" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "${RC_TOKEN_API_BASE}/${kind}-token" | jq -r '.token') || return 1
+
+  if [ -z "${token}" ] || [ "${token}" = "null" ]; then
+    return 1
+  fi
+
+  printf '%s' "${token}"
+}
