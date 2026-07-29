@@ -1,103 +1,132 @@
-# Self-hosted GitHub Actions Runner
+# Self-hosted GitHub Actions Runners
 
-A dockerised, ephemeral GitHub Actions runner that you can scale
-horizontally with a single `docker compose` command.
-Builds automatically for whatever architecture your Docker host is running.
+Ephemeral, horizontally scalable GitHub Actions runners you can bring up with a single command.
+
+## Platform support
+
+| Platform | Mechanism | Status |
+|---|---|---|
+| **Linux** | Docker containers, scaled with Compose | ✅ Available |
+| **macOS** | Native processes supervised by launchd | 🚧 Designed, not implemented |
+| **Windows** | Native processes as Windows services | 🚧 Designed, not implemented |
+
+macOS and Windows are specified in
+[docs/superpowers/specs/2026-07-30-multi-os-runners-design.md](docs/superpowers/specs/2026-07-30-multi-os-runners-design.md)
+but the code is not written yet — the commands in that document do not work today.
+
+> [!NOTE]
+> macOS cannot run in a container (Apple licences macOS virtualisation only on Apple hardware, and
+> Docker runs a Linux VM on every host), and Windows containers require a Windows host. That is why
+> those platforms use native processes rather than the Docker model below.
+
+---
 
 ## Prerequisites
 
 | Requirement | Notes |
 |---|---|
-| Docker ≥ 24 | Works on **any architecture** (amd64, arm64, etc.) |
+| Docker ≥ 24 | Works on any architecture (amd64, arm64, …) |
 | Docker Compose v2 | Bundled with Docker Desktop; or `sudo apt install docker-compose-plugin` |
-| GitHub PAT | See [PAT permissions](#pat-permissions) below |
+| GitHub PAT | See [PAT permissions](#pat-permissions) |
+
+> [!IMPORTANT]
+> All `docker compose` commands below must be run from the `runner/` directory, where
+> `docker-compose.yml` lives. From the repo root, prefix them with `-f runner/docker-compose.yml`.
 
 ---
 
-## 1 — Copy & fill in the environment file
+## Quick start
+
+**1. Create your environment file**
 
 ```bash
-cp .env.example .env
+cd runner && cp .env.example .env
 ```
 
-Open `.env` and set the three required variables:
+Set the three required variables in `.env`:
 
 ```dotenv
 GITHUB_OWNER=my-org          # your GitHub org or username
-GITHUB_REPO=dbwrap           # repository name, or leave blank for an org-level runner
-GITHUB_PAT=ghp_xxxx...       # personal access token (never commit this!)
+GITHUB_REPO=my-repo          # repository name, or leave blank for an org-level runner
+GITHUB_PAT=ghp_xxxx...       # personal access token (never commit this)
 ```
 
 > [!CAUTION]
-> Never commit `.env` to version control. It is already listed in `.dockerignore`
-> and should be in your root `.gitignore`.
+> Never commit `.env`. It is listed in `.gitignore` and `.dockerignore`.
 
----
-
-## 2 — Build the image
+**2. Build the image**
 
 ```bash
 docker compose build
 ```
 
-This only needs to be run once (or whenever you change the `Dockerfile`).  
-The image is tagged `dbwrap-gh-runner:latest`.
+Only needed once, or after changing the `Dockerfile` or `entrypoint.sh`.
 
-> [!TIP]
-> To explicitly target a different architecture than your host, use buildx:
-> ```bash
-> docker buildx build --platform linux/amd64 -t dbwrap-gh-runner:latest .
-> docker buildx build --platform linux/arm64 -t dbwrap-gh-runner:latest .
-> ```
-
----
-
-## 3 — Start runners
-
-### Single runner
+**3. Start runners**
 
 ```bash
-docker compose up -d
+docker compose up -d --scale runner=3
 ```
 
-### Multiple runners in parallel
+Three independent containers, each registering as its own runner in GitHub.
 
-```bash
-docker compose up --scale runner=3 -d
-```
+**4. Verify**
 
-This spins up three independent containers, each registering as its own runner
-in GitHub (runner-1, runner-2, runner-3 …).
-
----
-
-## 4 — Check runner status
-
-**Container logs (follow):**
 ```bash
 docker compose logs -f
 ```
 
-**Registered runners on GitHub:**  
-Go to your repo → *Settings* → *Actions* → *Runners*.
+Then check your repo → *Settings* → *Actions* → *Runners*.
 
 ---
 
-## 5 — Stop & deregister
+## Useful commands
+
+### Scaling
+
+| Task | Command |
+|---|---|
+| Start N runners | `docker compose up -d --scale runner=N` |
+| Change the count live | `docker compose up -d --scale runner=5` |
+| Default count (2) | `docker compose up -d` |
+
+Scaling is declarative — `--scale runner=1` when three are running will tear two down.
+
+### Lifecycle
+
+| Task | Command |
+|---|---|
+| Stop, and stay stopped across reboot | `docker compose stop` |
+| Start again after a stop | `docker compose start` |
+| Restart in place | `docker compose restart` |
+| Full teardown (deregisters runners) | `docker compose down` |
+
+`restart: unless-stopped` means an **explicit** `stop` is remembered — containers stay down through a
+Docker daemon restart or a host reboot until you `start` them again. Only `down` removes the
+containers and deregisters from GitHub.
+
+### Inspection
+
+| Task | Command |
+|---|---|
+| Container status | `docker compose ps` |
+| Follow all logs | `docker compose logs -f` |
+| Logs for one runner | `docker compose logs -f --index 2 runner` |
+| Last 50 lines | `docker compose logs --tail=50` |
+| Shell into a runner | `docker compose exec --index 1 runner bash` |
+| Live resource usage | `docker stats` |
+
+### Applying code changes
+
+`entrypoint.sh` is baked into the image at build time, so a plain `restart` will **not** pick up edits:
 
 ```bash
-docker compose down
+docker compose up -d --build --force-recreate
 ```
-
-Each container receives `SIGTERM`, which triggers the entrypoint's cleanup
-handler. The runner is automatically **deregistered** from GitHub before the
-container exits — no orphaned runners left behind.
 
 ---
 
-## 6 — Use the runners in your workflows
-
-Change `runs-on` in any workflow job:
+## Use the runners in a workflow
 
 ```yaml
 jobs:
@@ -105,15 +134,17 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v4
-      # …
 ```
 
-Add architecture labels via `RUNNER_LABELS` in `.env` if you want to target
-specific host types:
+Add custom labels via `RUNNER_LABELS` in `.env` to target specific hosts:
 
 ```dotenv
 RUNNER_LABELS=self-hosted,linux,arm64,production
 ```
+
+> [!WARNING]
+> `RUNNER_LABELS` is an absolute override, not an addition. If you reuse this `.env` on a Mac or
+> Windows host once those backends exist, the hardcoded `linux` label will mis-target your workflows.
 
 ---
 
@@ -125,24 +156,21 @@ RUNNER_LABELS=self-hosted,linux,arm64,production
 | Organisation runner | `admin:org` | Org-level *Self-hosted runners* → Read & write |
 
 > [!NOTE]
-> Fine-grained PATs are preferred. Classic PATs with `repo` scope grant broad
-> access — rotate them regularly and store them only in secrets.
+> Prefer fine-grained PATs. Classic PATs with `repo` scope grant broad access — rotate them regularly.
 
 ---
 
 ## Configuration reference
 
-All options are set via environment variables (`.env` or `docker-compose.yml`).
-
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `GITHUB_OWNER` | ✅ | — | GitHub org or user name |
-| `GITHUB_REPO` | ✅ | — | Repo name (*leave blank for org-level runner*) |
+| `GITHUB_REPO` | ✅ | — | Repo name (blank for an org-level runner) |
 | `GITHUB_PAT` | ✅ | — | Personal access token |
-| `RUNNER_LABELS` | | `self-hosted,linux,<arch>` | Comma-separated labels |
+| `RUNNER_LABELS` | | `self-hosted,linux,arm64` | Comma-separated labels (absolute override) |
 | `RUNNER_GROUP` | | `Default` | Runner group (Teams/Enterprise only) |
-| `RUNNER_WORKDIR` | | `/tmp/_work` | Job checkout directory inside container |
-| `RUNNER_NAME` | | container hostname | Displayed name in GitHub UI |
+| `RUNNER_WORKDIR` | | `/tmp/_work` | Job checkout directory inside the container |
+| `RUNNER_NAME` | | container hostname | Displayed name in the GitHub UI |
 
 ---
 
@@ -152,20 +180,66 @@ All options are set via environment variables (`.env` or `docker-compose.yml`).
 Container starts
      │
      ▼
-entrypoint.sh fetches a one-time registration token via GITHUB_PAT
+Clear any stale .runner / .credentials from a previous life
      │
      ▼
-./config.sh --ephemeral  ← runner registers for exactly ONE job
+Fetch a one-time registration token via GITHUB_PAT
      │
      ▼
-./run.sh  ← waits for & executes a job, then exits
+config.sh --ephemeral   ← registers for exactly ONE job
      │
      ▼
-Compose restarts the container → fresh runner, clean environment
+run.sh                  ← waits for and executes one job, then exits
+     │
+     ▼
+Deregister + clear local config
+     │
+     ▼
+Compose restarts the container → fresh runner, clean workspace
 ```
 
-**Ephemeral mode** means every job gets a pristine runner — no state leaks
-between builds.
+**Ephemeral mode** means every job gets a pristine runner — no state leaks between builds.
 
-The Docker socket (`/var/run/docker.sock`) is mounted so runners can build and
-push images without Docker-in-Docker (safer, faster).
+The stale-config clearing step matters: `--ephemeral` runners exit after every job, and
+`restart: unless-stopped` restarts the *same* container, so the previous registration's files are
+still on disk. `config.sh` refuses to run when they are. Clearing them on both the startup and
+shutdown paths makes the entrypoint safe to re-enter, including after a hard kill (OOM,
+`docker kill`) where no cleanup ran at all.
+
+The Docker socket (`/var/run/docker.sock`) is mounted so runners can build and push images without
+Docker-in-Docker. `entrypoint.sh` reconciles the socket's group GID at runtime, so the same image
+works on Linux, macOS, and Windows Docker hosts.
+
+---
+
+## Troubleshooting
+
+**`Cannot configure the runner because it is already configured`**
+
+Leftover `.runner` / `.credentials` from a previous registration. The entrypoint clears these
+automatically — if you still see it, you are running an image built before that fix:
+
+```bash
+docker compose up -d --build --force-recreate
+```
+
+`--force-recreate` matters: existing containers carry the stale config on their own filesystems.
+
+**Runner shows offline in GitHub but the container is running**
+
+Check the logs for a token failure — an expired or under-scoped PAT is the usual cause:
+
+```bash
+docker compose logs --tail=50 | grep -i token
+```
+
+**Runners keep disappearing from the GitHub UI**
+
+Expected for `--ephemeral` runners: each is removed after its job and re-registers under a new
+registration. Only a runner that never comes back indicates a problem — collect
+`_diag/Runner_*.log` from the container before it restarts.
+
+**Jobs are not picked up**
+
+Confirm the workflow's `runs-on` labels match `RUNNER_LABELS` exactly. A label mismatch leaves jobs
+queued indefinitely with no error.
