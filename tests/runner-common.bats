@@ -151,3 +151,24 @@ teardown() {
   run rc_default_labels
   [ "$output" = "self-hosted,freebsd,x64" ]
 }
+
+@test "rc_default_labels emits no trailing newline" {
+  uname() { [ "${1:-}" = "-s" ] && echo Darwin || echo arm64; }
+  # `run` strips trailing newlines, so capture directly and append a sentinel:
+  # a stray newline from the function would show up before the X.
+  local captured
+  captured="$(rc_default_labels; printf 'X')"
+  [ "$captured" = "self-hosted,macOS,arm64X" ]
+}
+
+@test "rc_default_labels maps armv7l to arm" {
+  uname() { [ "${1:-}" = "-s" ] && echo Linux || echo armv7l; }
+  run rc_default_labels
+  [ "$output" = "self-hosted,linux,arm" ]
+}
+
+@test "rc_default_labels passes an unrecognised arch through unchanged" {
+  uname() { [ "${1:-}" = "-s" ] && echo Linux || echo riscv64; }
+  run rc_default_labels
+  [ "$output" = "self-hosted,linux,riscv64" ]
+}
