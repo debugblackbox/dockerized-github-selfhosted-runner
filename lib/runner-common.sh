@@ -195,6 +195,7 @@ rc_configure() {
   local token
   local labels
 
+  echo "[runner] Fetching registration token from ${RC_TOKEN_API_BASE}/registration-token …"
   if ! token=$(rc_fetch_token registration); then
     echo "[runner] ERROR: Failed to obtain a registration token. Check GITHUB_PAT and org/repo settings." >&2
     return 1

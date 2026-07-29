@@ -5,4 +5,16 @@ tests
 LICENSE
 README.md
 **/.env
+**/.env.*
+!**/.env.example
 **/.DS_Store
+
+# Runner registration state (never bake into image) — was runner/.dockerignore,
+# consolidated here now that the build context is the repo root.
+**/.runner
+**/.credentials
+**/.credentials_rsaparams
+
+# Scratch work dirs
+**/_work/
+**/_diag/

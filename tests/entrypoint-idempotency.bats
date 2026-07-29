@@ -69,3 +69,39 @@ teardown() {
   run "${RC_TESTDIR}/entrypoint.sh"
   [ "$status" -eq 1 ]
 }
+
+@test "entrypoint deregisters on SIGTERM" {
+  # A run.sh that blocks, so the entrypoint is still waiting when we signal it.
+  # Self-limiting (max ~10s) so a failed assertion cannot leak a stuck process,
+  # and it polls with /bin/sleep to bypass the stubbed `sleep` on PATH.
+  cat > "${RUNNER_HOME}/run.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "STUB run.sh: blocking until told to stop"
+touch "${RC_TESTDIR}/run-started"
+for _ in $(seq 1 100); do
+  if [ -f "${RC_TESTDIR}/run-stop" ]; then break; fi
+  /bin/sleep 0.1
+done
+STUB
+  chmod +x "${RUNNER_HOME}/run.sh"
+
+  "${RC_TESTDIR}/entrypoint.sh" > "${RC_TESTDIR}/sigterm.log" 2>&1 &
+  local ep_pid=$!
+
+  # Wait for run.sh to actually be running before signalling.
+  local waited=0
+  while [ ! -f "${RC_TESTDIR}/run-started" ] && [ "${waited}" -lt 100 ]; do
+    /bin/sleep 0.1
+    waited=$(( waited + 1 ))
+  done
+  [ -f "${RC_TESTDIR}/run-started" ]
+
+  kill -TERM "${ep_pid}"
+  wait "${ep_pid}" || true
+  touch "${RC_TESTDIR}/run-stop"
+
+  run cat "${RC_TESTDIR}/sigterm.log"
+  [[ "$output" == *"Received shutdown signal"* ]]
+  [[ "$output" == *"Done."* ]]
+  [ ! -f "${RUNNER_HOME}/.runner" ]
+}
