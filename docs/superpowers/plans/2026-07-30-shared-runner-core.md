@@ -877,7 +877,21 @@ rc_wipe_workspace() {
 #   $1 — attempt number, 1-based
 rc_backoff() {
   local attempt="${1:-1}"
-  local delay=$(( 1 << attempt ))
+  local exponent="${attempt}"
+  local delay
+
+  # Clamp the exponent before shifting. `1 << 63` overflows to a negative
+  # value in 64-bit shell arithmetic and `1 << 64` wraps to 1 — either would
+  # slip past the cap below and hand `sleep` a negative or far-too-small
+  # argument. 2^9 = 512 already exceeds the 300s cap, so clamping the
+  # exponent to [0, 9] cannot change any resulting delay.
+  if [ "${exponent}" -lt 0 ]; then
+    exponent=0
+  elif [ "${exponent}" -gt 9 ]; then
+    exponent=9
+  fi
+
+  delay=$(( 1 << exponent ))
 
   if [ "${delay}" -gt 300 ]; then
     delay=300
