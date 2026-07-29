@@ -186,7 +186,12 @@ rc_backoff() {
 # Returns 1 if no registration token can be obtained; otherwise propagates
 # config.sh's exit status.
 rc_configure() {
-  local name="${1:?rc_configure requires a runner name}"
+  if [ -z "${1:-}" ]; then
+    echo "[runner] ERROR: rc_configure requires a runner name" >&2
+    return 1
+  fi
+
+  local name="$1"
   local token
   local labels
 

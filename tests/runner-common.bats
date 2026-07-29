@@ -389,7 +389,8 @@ BROKEN
   export RUNNER_LABELS="self-hosted,custom,gpu"
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--labels self-hosted,custom,gpu"* ]]
+  # Anchored on the next flag so an appended derived label would fail.
+  [[ "$output" == *"--labels self-hosted,custom,gpu --runnergroup"* ]]
 }
 
 @test "rc_configure defaults the runner group to Default" {
@@ -414,4 +415,27 @@ BROKEN
   run rc_configure "runner-1"
   [ "$status" -ne 0 ]
   [[ "$output" == *"already configured"* ]]
+}
+
+@test "rc_configure returns 1 when called without a runner name" {
+  rc_derive_urls
+  run rc_configure
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"requires a runner name"* ]]
+}
+
+@test "rc_configure honours an explicit RUNNER_GROUP" {
+  rc_derive_urls
+  export RUNNER_GROUP="gpu-pool"
+  rc_configure "runner-1"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--runnergroup gpu-pool"* ]]
+}
+
+@test "rc_configure honours an explicit RUNNER_WORKDIR" {
+  rc_derive_urls
+  export RUNNER_WORKDIR="/tmp/custom-work"
+  rc_configure "runner-1"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--work /tmp/custom-work"* ]]
 }
