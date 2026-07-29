@@ -439,3 +439,17 @@ BROKEN
   run cat "${RC_STUB_CONFIG_LOG}"
   [[ "$output" == *"--work /tmp/custom-work"* ]]
 }
+
+@test "rc_configure missing name is catchable in a conditional" {
+  rc_derive_urls
+  # Deliberately NOT using bats' `run`: it executes in a subshell, which would
+  # absorb a shell-aborting ${1:?} and report it as an ordinary non-zero exit.
+  # A direct conditional call is what proves the failure is catchable.
+  local reached
+  if rc_configure; then
+    reached="then"
+  else
+    reached="else"
+  fi
+  [ "$reached" = "else" ]
+}
