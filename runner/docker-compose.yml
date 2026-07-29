@@ -9,8 +9,8 @@
 services:
   runner:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: runner/Dockerfile
     image: dbwrap-gh-runner:latest
     restart: unless-stopped
 

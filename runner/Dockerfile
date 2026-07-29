@@ -67,8 +67,11 @@ RUN mkdir -p "${RUNNER_HOME}" \
 # ── Install runner dependencies (as root, runner user will execute) ────────────
 RUN "${RUNNER_HOME}/bin/installdependencies.sh"
 
-# ── Copy entrypoint ───────────────────────────────────────────────────────────
-COPY entrypoint.sh /entrypoint.sh
+# ── Copy the shared library and entrypoint ────────────────────────────────────
+# Paths are repo-root-relative: the build context is the repo root so that
+# COPY can reach lib/. See runner/docker-compose.yml.
+COPY lib/runner-common.sh /usr/local/lib/runner-common.sh
+COPY runner/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 # Start as root so entrypoint.sh can fix the docker group GID dynamically.
