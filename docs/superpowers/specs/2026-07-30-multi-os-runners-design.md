@@ -113,6 +113,37 @@ the macOS supervisor inherits the fix rather than reimplementing it.
 
 The Docker-socket GID fix stays in `entrypoint.sh` — container-specific, meaningless on native hosts.
 
+### Portability constraint: bash 3.2
+
+`lib/runner-common.sh` is sourced by both the Ubuntu container (bash 5.x) and macOS natively.
+**macOS ships bash 3.2.57** — Apple froze it over the GPLv3 licence change — so the shared library
+must target the bash 3.2 subset.
+
+Verified unavailable on macOS system bash:
+
+| Construct | bash 3.2 result |
+|---|---|
+| `declare -A map` | `declare: -A: invalid option` |
+| `${var^^}` / `${var,,}` | `bad substitution` |
+| `mapfile` / `readarray` | not a builtin |
+| `[[ -v var ]]` | not supported |
+
+Verified working, and therefore permitted: `local`, `local -r`, `${var/pattern/replacement}`,
+`${var:?message}`, `${var:-default}`, `$(...)`, `[[ ]]`, array `+=`.
+
+Two consequences:
+
+- Use a `case` statement rather than an associative array for the arch/OS label mapping.
+- Lowercasing must use `tr '[:upper:]' '[:lower:]'`, not `${var,,}`.
+
+The alternative — requiring Homebrew bash 5 on the Mac and pointing the shebang at
+`/opt/homebrew/bin/bash` — was rejected: it adds a provisioning dependency for no functional gain,
+since nothing here needs bash 4+ features.
+
+**Related:** `stat -c` is GNU-only (macOS uses `stat -f`). The only `stat` call is the Docker socket
+GID fix, which stays in `entrypoint.sh` and runs solely in the Linux container, so no branching is
+needed. Any future shared code touching `stat` must handle both.
+
 ### PowerShell port
 
 `RunnerCommon.psm1` mirrors the contract 1:1 (`Get-RunnerToken`, `Clear-StaleRunnerConfig`,
@@ -257,6 +288,22 @@ Derived defaults:
 
 The Windows gap is real and must not be presented as verified. The stubbed-harness pattern should be
 ported to Pester so the operator can run it locally before trusting the fleet.
+
+### Tooling
+
+Unit tests use **bats-core**; the bash library is linted with **shellcheck**. Neither is currently
+installed on the development machine:
+
+```bash
+brew install bats-core shellcheck
+```
+
+External dependencies are stubbed by prepending a fixture directory to `PATH`, so `curl` and
+`config.sh` are never really invoked in unit tests. No test touches the GitHub API.
+
+The library must be sourced with `set -euo pipefail` active (the entrypoint sets it), so every
+function has to behave correctly under `errexit` — in particular, functions that signal failure via
+return code must be invoked in a conditional context by their callers.
 
 ---
 
