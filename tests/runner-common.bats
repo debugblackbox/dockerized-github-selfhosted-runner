@@ -349,3 +349,69 @@ BROKEN
   [[ "$output" == *"(attempt 64)"* ]]
   [[ "$output" == *"Backing off 300s"* ]]
 }
+
+@test "rc_configure registers with ephemeral and replace" {
+  rc_derive_urls
+  run rc_configure "runner-1"
+  [ "$status" -eq 0 ]
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--ephemeral"* ]]
+  [[ "$output" == *"--replace"* ]]
+  [[ "$output" == *"--unattended"* ]]
+}
+
+@test "rc_configure passes the runner name and URL" {
+  rc_derive_urls
+  rc_configure "runner-42"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--name runner-42"* ]]
+  [[ "$output" == *"--url https://github.com/acme/widgets"* ]]
+}
+
+@test "rc_configure uses the fetched registration token" {
+  rc_derive_urls
+  export RC_STUB_CURL_TOKEN="TOK-XYZ"
+  rc_configure "runner-1"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--token TOK-XYZ"* ]]
+}
+
+@test "rc_configure derives labels when RUNNER_LABELS is unset" {
+  rc_derive_urls
+  unset RUNNER_LABELS
+  rc_configure "runner-1"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--labels self-hosted,"* ]]
+}
+
+@test "rc_configure honours an explicit RUNNER_LABELS override" {
+  rc_derive_urls
+  export RUNNER_LABELS="self-hosted,custom,gpu"
+  rc_configure "runner-1"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--labels self-hosted,custom,gpu"* ]]
+}
+
+@test "rc_configure defaults the runner group to Default" {
+  rc_derive_urls
+  unset RUNNER_GROUP
+  rc_configure "runner-1"
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--runnergroup Default"* ]]
+}
+
+@test "rc_configure fails when no registration token is available" {
+  rc_derive_urls
+  export RC_STUB_CURL_FAIL=1
+  run rc_configure "runner-1"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to obtain a registration token"* ]]
+}
+
+@test "rc_configure propagates a config.sh failure" {
+  rc_derive_urls
+  touch "${RUNNER_HOME}/.runner"
+  run rc_configure "runner-1"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"already configured"* ]]
+}

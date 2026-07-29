@@ -180,3 +180,34 @@ rc_backoff() {
   echo "[runner] Backing off ${delay}s (attempt ${attempt}) …"
   sleep "${delay}"
 }
+
+# Register the runner with GitHub as a single-use (ephemeral) runner.
+#   $1 — runner name as shown in the GitHub UI
+# Returns 1 if no registration token can be obtained; otherwise propagates
+# config.sh's exit status.
+rc_configure() {
+  local name="${1:?rc_configure requires a runner name}"
+  local token
+  local labels
+
+  if ! token=$(rc_fetch_token registration); then
+    echo "[runner] ERROR: Failed to obtain a registration token. Check GITHUB_PAT and org/repo settings." >&2
+    return 1
+  fi
+
+  # RUNNER_LABELS is an absolute override, not additive — a value carried over
+  # from another host will mislabel this one.
+  labels="${RUNNER_LABELS:-$(rc_default_labels)}"
+
+  echo "[runner] Configuring runner '${name}' → ${RC_REGISTRATION_URL}"
+  ( cd "${RUNNER_HOME}" && ./config.sh \
+      --unattended \
+      --replace \
+      --url "${RC_REGISTRATION_URL}" \
+      --token "${token}" \
+      --name "${name}" \
+      --labels "${labels}" \
+      --runnergroup "${RUNNER_GROUP:-Default}" \
+      --work "${RUNNER_WORKDIR:-_work}" \
+      --ephemeral )
+}
