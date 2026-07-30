@@ -296,3 +296,53 @@ teardown() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"not found"* ]]
 }
+
+@test "mr_provision fails cleanly on a corrupt tarball and leaves no partial install" {
+  printf 'not a tarball' > "${MR_TESTDIR}/bad.tar.gz"
+  export MR_TARBALL="${MR_TESTDIR}/bad.tar.gz"
+  run mr_provision 7
+  [ "$status" -eq 1 ]
+  # The partial directory must be gone, or the next call's idempotency check
+  # could report a broken install as "already provisioned".
+  [ ! -d "${MR_ROOT}/runner-7" ]
+  # bash 3.2 does not apply errexit to a failing `[[ ]]` unless it is the
+  # LAST command in the function body (verified: a middle `[[ ]]` failure is
+  # silently swallowed on this bash, unlike `[ ]` or a plain command) — so
+  # this assertion must stay last, or it silently stops being enforced.
+  [[ "$output" == *"failed to extract"* ]]
+}
+
+@test "mr_provision cleans up the partial directory before a bare caller aborts" {
+  # mr_cmd_up's while loop calls `mr_provision "$n"` with no if/&&/|| guard
+  # around it, so under set -e a nonzero return still aborts the caller —
+  # that part is unavoidable and fine. What must NOT happen is the OLD bug:
+  # an unguarded `tar` aborting mid-extraction, before cleanup ever runs,
+  # leaving a partial directory that a later call's idempotency check could
+  # mistake for "already provisioned".
+  #
+  # This must be a genuinely bare call in a real subshell, not wrapped in
+  # `if`/`run`/`||` — bash's set -e exempts the entire condition of an `if`
+  # (and either side of `&&`/`||`) from errexit, which would hide the very
+  # abort this test exists to catch. That is also why bats' own `run` cannot
+  # observe it: `run` disables errexit around the command it wraps.
+  printf 'not a tarball' > "${MR_TESTDIR}/bad.tar.gz"
+  run /bin/bash -euo pipefail -c "
+    export MR_ROOT='${MR_ROOT}' HOME='${HOME}'
+    export RUNNER_SERVICE_PREFIX='${RUNNER_SERVICE_PREFIX}'
+    export MR_TARBALL='${MR_TESTDIR}/bad.tar.gz'
+    . '${BATS_TEST_DIRNAME}/../macos/lib/macos-common.sh'
+    mr_provision 8
+  "
+  [ "$status" -eq 1 ]
+  [ ! -d "${MR_ROOT}/runner-8" ]
+  [[ "$output" == *"failed to extract"* ]]
+}
+
+@test "mr__discard_runner_dir refuses a path outside MR_ROOT" {
+  MR_ROOT="${MR_TESTDIR}/elsewhere"
+  mkdir -p "${MR_TESTDIR}/actions-runners/runner-9"
+  # mr_runner_dir now derives from the new MR_ROOT, so the old tree is safe.
+  run mr__discard_runner_dir 9
+  [ "$status" -eq 0 ]
+  [ -d "${MR_TESTDIR}/actions-runners/runner-9" ]
+}

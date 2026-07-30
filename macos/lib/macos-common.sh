@@ -189,13 +189,28 @@ mr_download_url() {
     "$(mr_runner_version)" "${arch}" "$(mr_runner_version)"
 }
 
+# Remove a partially-provisioned runner directory so a retry starts clean.
+# Refuses any path that is not under MR_ROOT — this function runs `rm -rf`.
+mr__discard_runner_dir() {
+  local number="${1:?mr__discard_runner_dir requires a runner number}"
+  local dir
+  dir="$(mr_runner_dir "${number}")"
+  case "${dir}" in
+    "${MR_ROOT}"/runner-*) rm -rf "${dir}" ;;
+    *) echo "[runners] ERROR: refusing to remove unexpected path ${dir}" >&2; return 1 ;;
+  esac
+  return 0
+}
+
 # Ensure runner N has its own copy of the runner distribution.
 # Idempotent: returns immediately if config.sh is already present.
 #   MR_TARBALL — install from this local archive instead of downloading.
+# On any failure the partially-provisioned directory is discarded, so a retry
+# starts clean and the idempotency check above can never see a broken install.
 mr_provision() {
   local number="${1:?mr_provision requires a runner number}"
-  local dir
-  local tarball
+  local dir tarball url
+  local downloaded=0
   dir="$(mr_runner_dir "${number}")"
 
   if [ -x "${dir}/config.sh" ]; then
@@ -213,22 +228,36 @@ mr_provision() {
     tarball="${MR_TARBALL}"
   else
     tarball="${dir}/runner.tar.gz"
+    downloaded=1
+    url="$(mr_download_url)"
     echo "[runners] Downloading runner $(mr_runner_version) for runner-${number} …"
-    if ! curl -fsSL "$(mr_download_url)" -o "${tarball}"; then
-      echo "[runners] ERROR: failed to download $(mr_download_url)" >&2
+    if ! curl -fsSL "${url}" -o "${tarball}"; then
+      echo "[runners] ERROR: failed to download ${url}" >&2
+      rm -f "${tarball}"
+      mr__discard_runner_dir "${number}"
       return 1
     fi
   fi
 
   echo "[runners] Extracting runner distribution into ${dir} …"
-  tar -xzf "${tarball}" -C "${dir}"
+  # GUARDED deliberately. A bare `tar` under `set -e` aborts the whole caller
+  # at this line, so neither the cleanup below nor the config.sh sanity check
+  # would ever run — and a partial extraction that happened to include an
+  # executable config.sh would make the idempotency check above report a
+  # broken install as "already provisioned". Verified on bash 3.2.57.
+  if ! tar -xzf "${tarball}" -C "${dir}"; then
+    echo "[runners] ERROR: failed to extract ${tarball} into ${dir}" >&2
+    mr__discard_runner_dir "${number}"
+    return 1
+  fi
 
-  if [ -z "${MR_TARBALL:-}" ]; then
+  if [ "${downloaded}" -eq 1 ]; then
     rm -f "${tarball}"
   fi
 
   if [ ! -x "${dir}/config.sh" ]; then
     echo "[runners] ERROR: extraction did not produce an executable config.sh in ${dir}" >&2
+    mr__discard_runner_dir "${number}"
     return 1
   fi
 }
