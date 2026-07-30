@@ -128,4 +128,159 @@ function Get-RunnerToken {
     return $token
 }
 
-Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint, Get-RunnerToken
+function Invoke-RunnerConfigCommand {
+    <#
+    .SYNOPSIS
+        Run the runner distribution's config.cmd from within its own directory.
+    .DESCRIPTION
+        Exists as a separate seam so tests can mock the external process without
+        mocking a built-in cmdlet. Throws when config.cmd reports failure; the
+        callers that must tolerate that wrap it in try/catch.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunnerHome,
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    $exe = Join-Path $RunnerHome 'config.cmd'
+    if (-not (Test-Path -LiteralPath $exe)) {
+        throw "config.cmd not found in $RunnerHome"
+    }
+
+    Push-Location -LiteralPath $RunnerHome
+    try {
+        & $exe @Arguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "config.cmd exited with code $LASTEXITCODE"
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Get-DefaultRunnerLabels {
+    <#
+    .SYNOPSIS
+        Build the default label set for a Windows host: self-hosted,windows,<arch>.
+    .DESCRIPTION
+        Architecture is a parameter rather than being read from the environment,
+        so every branch is testable on any host. Callers pass
+        $env:PROCESSOR_ARCHITECTURE.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseSingularNouns', '',
+        Justification = 'Labels is plural because the function returns a comma-separated label string, which represents multiple labels. The name matches the content.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Architecture
+    )
+
+    $arch = switch ($Architecture.ToUpperInvariant()) {
+        'AMD64' { 'x64' }
+        'X64'   { 'x64' }
+        'ARM64' { 'arm64' }
+        'X86'   { 'x86' }
+        default { $Architecture.ToLowerInvariant() }
+    }
+
+    return "self-hosted,windows,$arch"
+}
+
+function Remove-RunnerStateFile {
+    <#
+    .SYNOPSIS
+        Delete the runner's local registration state. Never throws.
+    .DESCRIPTION
+        Uses a .credentials* glob deliberately. actions-runner 2.332.0 writes
+        .credentials_rsaparams (a plaintext RSA private key) and
+        .credentials_migrated; there is no .credentials_rsa. A glob cannot drift
+        as the runner adds files.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'This is a cleanup function that never throws and is called non-interactively. ShouldProcess would break the no-throw contract and make cleanup error-prone.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunnerHome
+    )
+
+    foreach ($pattern in '.runner', '.runner_migrated', '.credentials*') {
+        Get-ChildItem -LiteralPath $RunnerHome -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Unregister-Runner {
+    <#
+    .SYNOPSIS
+        Best-effort deregistration from GitHub, followed by local state removal.
+    .DESCRIPTION
+        NEVER throws. By the time this runs the runner is usually already gone
+        server-side, which is the normal case rather than an error — and a throw
+        here would abort the caller's teardown loop.
+
+        This is the SINGLE deregistration path; Clear-StaleRunnerState delegates
+        here rather than repeating the token fetch and config.cmd call.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunnerHome,
+        [Parameter(Mandatory)][string]$TokenApiBase,
+        [Parameter(Mandatory)][string]$Pat
+    )
+
+    try {
+        $token = Get-RunnerToken -TokenApiBase $TokenApiBase -Pat $Pat -Kind 'remove'
+        try {
+            Invoke-RunnerConfigCommand -RunnerHome $RunnerHome -Arguments @('remove', '--token', $token)
+        }
+        catch {
+            Write-Warning "config.cmd remove failed for $RunnerHome; clearing local state anyway."
+        }
+    }
+    catch {
+        Write-Warning 'Could not obtain a remove token; clearing local state directly.'
+    }
+
+    Remove-RunnerStateFile -RunnerHome $RunnerHome
+}
+
+function Clear-StaleRunnerState {
+    <#
+    .SYNOPSIS
+        Clear leftover registration state from a previous process life.
+    .DESCRIPTION
+        An --ephemeral runner is single-use: it exits after one job, or when
+        GitHub tears it down. A service restart reuses the same directory, so
+        .runner and .credentials* survive — and config.cmd refuses to run when
+        they exist ("Cannot configure the runner because it is already
+        configured"). --replace does not help: it resolves a server-side name
+        collision, and the local check happens first. So every start must begin
+        from a clean slate.
+
+        Never throws.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSAvoidUsingWriteHost', '',
+        Justification = 'Write-Host is appropriate for operational logging when starting up a service.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunnerHome,
+        [Parameter(Mandatory)][string]$TokenApiBase,
+        [Parameter(Mandatory)][string]$Pat
+    )
+
+    if (-not (Test-Path -LiteralPath (Join-Path $RunnerHome '.runner'))) {
+        return
+    }
+
+    Write-Host '[runner] Stale local state found - clearing it before reconfiguring.'
+    Unregister-Runner -RunnerHome $RunnerHome -TokenApiBase $TokenApiBase -Pat $Pat
+}
+
+Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint, Get-RunnerToken,
+    Invoke-RunnerConfigCommand, Get-DefaultRunnerLabels, Remove-RunnerStateFile,
+    Unregister-Runner, Clear-StaleRunnerState

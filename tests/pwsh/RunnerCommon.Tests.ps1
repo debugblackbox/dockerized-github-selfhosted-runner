@@ -130,3 +130,126 @@ Describe 'Get-RunnerToken' {
         $err | Should -Not -BeLike "*$secret*"
     }
 }
+
+Describe 'Get-DefaultRunnerLabels' {
+    It 'maps AMD64 to x64' {
+        Get-DefaultRunnerLabels -Architecture 'AMD64' | Should -Be 'self-hosted,windows,x64'
+    }
+    It 'maps ARM64 to arm64' {
+        Get-DefaultRunnerLabels -Architecture 'ARM64' | Should -Be 'self-hosted,windows,arm64'
+    }
+    It 'maps x86 to x86' {
+        Get-DefaultRunnerLabels -Architecture 'x86' | Should -Be 'self-hosted,windows,x86'
+    }
+    It 'lowercases an unrecognised architecture' {
+        Get-DefaultRunnerLabels -Architecture 'IA64' | Should -Be 'self-hosted,windows,ia64'
+    }
+    It 'always has exactly three comma-separated fields' {
+        (Get-DefaultRunnerLabels -Architecture 'AMD64').Split(',').Count | Should -Be 3
+    }
+}
+
+Describe 'Remove-RunnerStateFile' {
+    BeforeEach {
+        $script:RunnerHome = Join-Path ([System.IO.Path]::GetTempPath()) ("rc-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:RunnerHome -Force | Out-Null
+    }
+    AfterEach {
+        Remove-Item -LiteralPath $script:RunnerHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'removes every runner state file including the RSA key' {
+        # actions-runner 2.332.0 writes .credentials_rsaparams (a plaintext RSA
+        # private key) and .credentials_migrated. There is no .credentials_rsa.
+        foreach ($f in '.runner', '.runner_migrated', '.credentials', '.credentials_rsaparams', '.credentials_migrated') {
+            New-Item -ItemType File -Path (Join-Path $script:RunnerHome $f) -Force | Out-Null
+        }
+        Remove-RunnerStateFile -RunnerHome $script:RunnerHome
+        (Get-ChildItem -LiteralPath $script:RunnerHome -Force -File).Count | Should -Be 0
+    }
+
+    It 'does not throw when nothing is present' {
+        { Remove-RunnerStateFile -RunnerHome $script:RunnerHome } | Should -Not -Throw
+    }
+
+    It 'does not throw when the directory does not exist' {
+        { Remove-RunnerStateFile -RunnerHome (Join-Path $script:RunnerHome 'absent') } | Should -Not -Throw
+    }
+
+    It 'leaves unrelated files alone' {
+        New-Item -ItemType File -Path (Join-Path $script:RunnerHome 'config.cmd') -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $script:RunnerHome '.runner') -Force | Out-Null
+        Remove-RunnerStateFile -RunnerHome $script:RunnerHome
+        Test-Path -LiteralPath (Join-Path $script:RunnerHome 'config.cmd') | Should -BeTrue
+    }
+}
+
+Describe 'Unregister-Runner' {
+    BeforeEach {
+        $script:RunnerHome = Join-Path ([System.IO.Path]::GetTempPath()) ("rc-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:RunnerHome -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $script:RunnerHome '.runner') -Force | Out-Null
+    }
+    AfterEach {
+        Remove-Item -LiteralPath $script:RunnerHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'never throws when the token fetch fails' {
+        Mock -ModuleName RunnerCommon Get-RunnerToken { throw 'no token' }
+        { Unregister-Runner -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p' } |
+            Should -Not -Throw
+    }
+
+    It 'removes local state even when the token fetch fails' {
+        Mock -ModuleName RunnerCommon Get-RunnerToken { throw 'no token' }
+        Unregister-Runner -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p'
+        Test-Path -LiteralPath (Join-Path $script:RunnerHome '.runner') | Should -BeFalse
+    }
+
+    It 'never throws when config.cmd itself fails' {
+        Mock -ModuleName RunnerCommon Get-RunnerToken { 'TOK' }
+        Mock -ModuleName RunnerCommon Invoke-RunnerConfigCommand { throw 'config.cmd exploded' }
+        { Unregister-Runner -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p' } |
+            Should -Not -Throw
+    }
+
+    It 'passes the fetched token through to config.cmd remove' {
+        Mock -ModuleName RunnerCommon Get-RunnerToken { 'RM-TOKEN-9' }
+        Mock -ModuleName RunnerCommon Invoke-RunnerConfigCommand { }
+        Unregister-Runner -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p'
+        Should -Invoke -ModuleName RunnerCommon Invoke-RunnerConfigCommand -Times 1 -ParameterFilter {
+            $Arguments -contains 'remove' -and $Arguments -contains 'RM-TOKEN-9'
+        }
+    }
+}
+
+Describe 'Clear-StaleRunnerState' {
+    BeforeEach {
+        $script:RunnerHome = Join-Path ([System.IO.Path]::GetTempPath()) ("rc-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:RunnerHome -Force | Out-Null
+    }
+    AfterEach {
+        Remove-Item -LiteralPath $script:RunnerHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'is a no-op when .runner is absent and makes no API call' {
+        Mock -ModuleName RunnerCommon Get-RunnerToken { 'TOK' }
+        Clear-StaleRunnerState -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p'
+        Should -Invoke -ModuleName RunnerCommon Get-RunnerToken -Times 0 -Exactly
+    }
+
+    It 'delegates to Unregister-Runner when .runner exists' {
+        New-Item -ItemType File -Path (Join-Path $script:RunnerHome '.runner') -Force | Out-Null
+        Mock -ModuleName RunnerCommon Unregister-Runner { }
+        Clear-StaleRunnerState -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p'
+        Should -Invoke -ModuleName RunnerCommon Unregister-Runner -Times 1 -Exactly
+    }
+
+    It 'leaves the runner home reconfigurable afterwards' {
+        New-Item -ItemType File -Path (Join-Path $script:RunnerHome '.runner') -Force | Out-Null
+        Mock -ModuleName RunnerCommon Get-RunnerToken { 'TOK' }
+        Mock -ModuleName RunnerCommon Invoke-RunnerConfigCommand { }
+        Clear-StaleRunnerState -RunnerHome $script:RunnerHome -TokenApiBase 'https://x' -Pat 'p'
+        Test-Path -LiteralPath (Join-Path $script:RunnerHome '.runner') | Should -BeFalse
+    }
+}
