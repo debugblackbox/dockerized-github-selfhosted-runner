@@ -37,6 +37,40 @@ mr_log_path() {
   printf '%s/Library/Logs/ghrunner/%s.log' "${HOME}" "${1:?mr_log_path requires a runner number}"
 }
 
+# Directory holding the staged copy of everything a launchd agent needs.
+mr_runtime_dir() {
+  printf '%s/.runtime' "${MR_ROOT}"
+}
+
+# Copy the supervisor, both libraries, and .env out of the repo into $MR_ROOT.
+#
+# Required because macOS TCC denies launchd agents access to ~/Documents,
+# ~/Desktop and ~/Downloads unless granted Full Disk Access. A plist pointing
+# at a script inside a repo under one of those directories fails with
+# "Operation not permitted" and crash-loops forever. Verified: the identical
+# script runs fine from ~/actions-runners and fails from ~/Documents.
+#
+#   $1 — absolute path to the macos/ directory in the repo
+mr_stage_runtime() {
+  local src="${1:?mr_stage_runtime requires the repo macos/ directory}"
+  local rt
+  rt="$(mr_runtime_dir)"
+
+  mkdir -p "${rt}/lib"
+  # The staged tree may hold a PAT, so keep it owner-only.
+  chmod 700 "${MR_ROOT}" "${rt}" 2>/dev/null || true
+
+  cp "${src}/supervisor.sh" "${rt}/supervisor.sh"
+  cp "${src}/lib/macos-common.sh" "${rt}/lib/macos-common.sh"
+  cp "${src}/../lib/runner-common.sh" "${rt}/lib/runner-common.sh"
+  chmod 755 "${rt}/supervisor.sh"
+
+  if [ -f "${src}/.env" ]; then
+    cp "${src}/.env" "${rt}/.env"
+    chmod 600 "${rt}/.env"
+  fi
+}
+
 # Verify the tools the shared library needs are actually installed. jq in
 # particular is not present on a stock macOS.
 mr_preflight() {

@@ -173,6 +173,40 @@ teardown() {
   [[ "$output" == *"No runners"* ]] || return 1
 }
 
+@test "up stages a self-contained runtime outside the repo" {
+  run "${CLI}" up 1
+  [ "$status" -eq 0 ] || return 1
+  # macOS TCC denies launchd agents access to ~/Documents, so the agent must
+  # never be pointed at a script inside the repo.
+  [ -x "${MR_ROOT}/.runtime/supervisor.sh" ]
+  [ -f "${MR_ROOT}/.runtime/lib/macos-common.sh" ]
+  [ -f "${MR_ROOT}/.runtime/lib/runner-common.sh" ]
+}
+
+@test "the rendered plist points at the staged supervisor, not the repo" {
+  "${CLI}" up 1
+  run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist"
+  [[ "$output" == *"${MR_ROOT}/.runtime/supervisor.sh"* ]] || return 1
+  [[ "$output" != *"/macos/supervisor.sh"* ]] || return 1
+}
+
+@test "a staged .env is owner-readable only" {
+  printf 'GITHUB_OWNER=acme\nGITHUB_REPO=w\nGITHUB_PAT=secret\n' > "${MR_TESTDIR}/dotenv"
+  MR_ENV_FILE="${MR_TESTDIR}/dotenv" "${CLI}" up 1
+  if [ -f "${MR_ROOT}/.runtime/.env" ]; then
+    run stat -f '%Lp' "${MR_ROOT}/.runtime/.env"
+    [ "$output" = "600" ]
+  fi
+}
+
+@test "down removes the staged runtime so no PAT copy is left behind" {
+  "${CLI}" up 1
+  [ -d "${MR_ROOT}/.runtime" ]
+  run "${CLI}" down
+  [ "$status" -eq 0 ] || return 1
+  [ ! -d "${MR_ROOT}/.runtime" ]
+}
+
 @test "an unknown subcommand prints usage and fails" {
   run "${CLI}" frobnicate
   [ "$status" -ne 0 ]

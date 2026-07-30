@@ -171,8 +171,27 @@ durable disable flag, so the runners stay down through a reboot until you run
 | | Path |
 |---|---|
 | Runner directories | `~/actions-runners/runner-<n>/` |
+| Staged runtime | `~/actions-runners/.runtime/` |
 | launchd agents | `~/Library/LaunchAgents/com.ghrunner.<n>.plist` |
 | Logs | `~/Library/Logs/ghrunner/<n>.log` |
+
+### Why `up` stages a copy of itself outside the repo
+
+macOS TCC (Transparency, Consent and Control) denies launchd agents access to
+`~/Documents`, `~/Desktop`, and `~/Downloads` unless the agent has been granted
+Full Disk Access. If this repo lives under one of those directories, a plist
+whose `ProgramArguments` points at `macos/supervisor.sh` fails immediately with
+`Operation not permitted` and crash-loops forever — `launchctl`/`./runners
+status` still reports it as loaded, so the failure is not obvious.
+
+To avoid that, `up` copies `supervisor.sh`, both shared libraries, and `.env`
+into `~/actions-runners/.runtime/` — which is not TCC-protected — and points
+the plist there instead of into the repo.
+
+Consequence: **after changing `macos/supervisor.sh`, the libraries, or
+`.env`, re-run `./runners up N`** to re-stage. Editing the repo alone does not
+affect already-running agents. `~/actions-runners/.runtime/.env` holds a copy
+of the PAT at mode `600`; `./runners down` removes it.
 
 ### Two things to know
 

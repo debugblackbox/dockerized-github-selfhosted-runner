@@ -168,6 +168,28 @@ ENVFILE
   [[ "$output" == *"--token"* ]] || return 1
 }
 
+@test "supervisor finds runner-common in the staged layout" {
+  # Staged layout: supervisor.sh and BOTH libraries under one lib/ dir.
+  local stage="${MR_TESTDIR}/staged"
+  mkdir -p "${stage}/lib"
+  cp "${BATS_TEST_DIRNAME}/../macos/supervisor.sh" "${stage}/supervisor.sh"
+  cp "${BATS_TEST_DIRNAME}/../macos/lib/macos-common.sh" "${stage}/lib/macos-common.sh"
+  cp "${BATS_TEST_DIRNAME}/../lib/runner-common.sh" "${stage}/lib/runner-common.sh"
+  chmod +x "${stage}/supervisor.sh"
+
+  # No RC_LIB_PATH/MR_LIB_PATH: force the script's own resolution logic.
+  run env -i PATH="${PATH}" HOME="${HOME}" MR_ROOT="${MR_ROOT}" \
+    RUNNER_SERVICE_PREFIX="${RUNNER_SERVICE_PREFIX}" \
+    GITHUB_OWNER=acme GITHUB_REPO=widgets GITHUB_PAT=pat-123 \
+    RUNNER_WORKDIR="${RUNNER_WORKDIR}" \
+    RC_STUB_CURL_LOG="${RC_STUB_CURL_LOG}" RC_STUB_SLEEP_LOG="${RC_STUB_SLEEP_LOG}" \
+    RC_STUB_CONFIG_LOG="${RC_STUB_CONFIG_LOG}" \
+    MR_ENV_FILE="${MR_TESTDIR}/no-such-env" \
+    MR_MAX_CYCLES=1 "${stage}/supervisor.sh" 1
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"Configuring runner"* ]] || return 1
+}
+
 @test "supervisor does not deregister again after a completed cycle" {
   # Each cycle already deregisters. A second unconditional call at exit would
   # burn an extra remove-token request on every clean shutdown.

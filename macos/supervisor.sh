@@ -38,14 +38,27 @@ if [ -f "${MR_ENV_FILE}" ]; then
   set +a
 fi
 
-# shellcheck source=lib/macos-common.sh
-# shellcheck disable=SC1091 # source= is correct; shellcheck only follows it
-# when the target is also passed as a shellcheck input file (see repo's
-# task-4 report for the confirmed single-file-invocation false positive).
-. "${MR_LIB_PATH:-${MR_SELF_DIR}/lib/macos-common.sh}"
-# shellcheck source=../lib/runner-common.sh
-# shellcheck disable=SC1091 # same false positive as above.
-. "${RC_LIB_PATH:-${MR_SELF_DIR}/../lib/runner-common.sh}"
+# Resolve the libraries in either layout: the repo (macos/lib/… and ../lib/…)
+# or the staged runtime under $MR_ROOT (both in ./lib/). Staging exists because
+# macOS TCC blocks launchd agents from ~/Documents — see mr_stage_runtime.
+if [ -n "${MR_LIB_PATH:-}" ]; then
+  MR_LIB="${MR_LIB_PATH}"
+else
+  MR_LIB="${MR_SELF_DIR}/lib/macos-common.sh"
+fi
+
+if [ -n "${RC_LIB_PATH:-}" ]; then
+  RC_LIB="${RC_LIB_PATH}"
+elif [ -f "${MR_SELF_DIR}/lib/runner-common.sh" ]; then
+  RC_LIB="${MR_SELF_DIR}/lib/runner-common.sh"
+else
+  RC_LIB="${MR_SELF_DIR}/../lib/runner-common.sh"
+fi
+
+# shellcheck disable=SC1090  # path resolved at runtime, both layouts supported
+. "${MR_LIB}"
+# shellcheck disable=SC1090
+. "${RC_LIB}"
 
 mr_preflight
 
