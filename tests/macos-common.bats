@@ -62,7 +62,7 @@ teardown() {
   # own internal cleanup) for the rest of this test invocation.
   PATH="${old_path}"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"jq"* ]]
+  [[ "$output" == *"jq"* ]] || return 1
 }
 
 @test "mr_plist_path fails when given no runner number" {
@@ -71,7 +71,7 @@ teardown() {
   # a plausible-but-wrong path like ".../LaunchAgents/.plist" with status 0.
   run mr_plist_path
   [ "$status" -ne 0 ]
-  [[ "$output" != *"LaunchAgents/.plist"* ]]
+  [[ "$output" != *"LaunchAgents/.plist"* ]] || return 1
 }
 
 @test "mr_label emits no trailing newline" {
@@ -101,22 +101,22 @@ teardown() {
 @test "mr_render_plist substitutes every placeholder" {
   mr_render_plist 2 /opt/sup.sh
   run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.2.plist"
-  [[ "$output" != *"@@"* ]]
+  [[ "$output" != *"@@"* ]] || return 1
 }
 
 @test "mr_render_plist embeds the label, supervisor, and runner number" {
   mr_render_plist 2 /opt/sup.sh
   run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.2.plist"
-  [[ "$output" == *"<string>com.ghrunner.test.2</string>"* ]]
-  [[ "$output" == *"<string>/opt/sup.sh</string>"* ]]
-  [[ "$output" == *"<string>2</string>"* ]]
+  [[ "$output" == *"<string>com.ghrunner.test.2</string>"* ]] || return 1
+  [[ "$output" == *"<string>/opt/sup.sh</string>"* ]] || return 1
+  [[ "$output" == *"<string>2</string>"* ]] || return 1
 }
 
 @test "mr_render_plist embeds the log path and working directory" {
   mr_render_plist 3 /opt/sup.sh
   run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.3.plist"
-  [[ "$output" == *"${HOME}/Library/Logs/ghrunner/3.log"* ]]
-  [[ "$output" == *"${MR_ROOT}/runner-3"* ]]
+  [[ "$output" == *"${HOME}/Library/Logs/ghrunner/3.log"* ]] || return 1
+  [[ "$output" == *"${MR_ROOT}/runner-3"* ]] || return 1
 }
 
 @test "mr_render_plist output is valid plist XML" {
@@ -141,13 +141,13 @@ teardown() {
   MR_LIB_DIR="${MR_TESTDIR}/nowhere"
   run mr_render_plist 1 /opt/sup.sh
   [ "$status" -eq 1 ]
-  [[ "$output" == *"template not found"* ]]
+  [[ "$output" == *"template not found"* ]] || return 1
 }
 
 @test "mr_render_plist rejects a relative supervisor path" {
   run mr_render_plist 1 relative/sup.sh
   [ "$status" -eq 1 ]
-  [[ "$output" == *"must be absolute"* ]]
+  [[ "$output" == *"must be absolute"* ]] || return 1
 }
 
 @test "mr_render_plist survives an ampersand in an interpolated value" {
@@ -175,7 +175,7 @@ teardown() {
 @test "mr_render_plist leaves no temp file behind" {
   mr_render_plist 1 /opt/sup.sh
   run ls "${HOME}/Library/LaunchAgents"
-  [[ "$output" != *".tmp"* ]]
+  [[ "$output" != *".tmp"* ]] || return 1
 }
 
 @test "mr_domain uses the current uid" {
@@ -189,8 +189,8 @@ teardown() {
   [ "$status" -eq 0 ]
   run cat "${MR_STUB_LAUNCHCTL_LOG}"
   # enable must precede bootstrap: a disabled label silently refuses to load.
-  [[ "$output" == *"enable gui/$(id -u)/com.ghrunner.test.1"* ]]
-  [[ "$output" == *"bootstrap gui/$(id -u)"* ]]
+  [[ "$output" == *"enable gui/$(id -u)/com.ghrunner.test.1"* ]] || return 1
+  [[ "$output" == *"bootstrap gui/$(id -u)"* ]] || return 1
   local enable_line bootstrap_line
   enable_line=$(grep -n 'enable ' "${MR_STUB_LAUNCHCTL_LOG}" | head -1 | cut -d: -f1)
   bootstrap_line=$(grep -n 'bootstrap ' "${MR_STUB_LAUNCHCTL_LOG}" | head -1 | cut -d: -f1)
@@ -201,14 +201,14 @@ teardown() {
   mr_render_plist 1 /opt/sup.sh
   mr_bootstrap 1
   run cat "${MR_STUB_LAUNCHCTL_LOG}"
-  [[ "$output" == *"${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist"* ]]
+  [[ "$output" == *"${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist"* ]] || return 1
 }
 
 @test "mr_bootout calls bootout with the label" {
   run mr_bootout 1
   [ "$status" -eq 0 ]
   run cat "${MR_STUB_LAUNCHCTL_LOG}"
-  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]]
+  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]] || return 1
 }
 
 @test "mr_bootout succeeds when the agent was never loaded" {
@@ -222,8 +222,8 @@ teardown() {
   [ "$status" -eq 0 ]
   run cat "${MR_STUB_LAUNCHCTL_LOG}"
   # `disable` is the durable half — bootout alone is undone at next login.
-  [[ "$output" == *"disable gui/$(id -u)/com.ghrunner.test.1"* ]]
-  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]]
+  [[ "$output" == *"disable gui/$(id -u)/com.ghrunner.test.1"* ]] || return 1
+  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]] || return 1
 }
 
 @test "mr_disable succeeds even when launchctl fails" {
@@ -257,11 +257,11 @@ teardown() {
 
 @test "mr_download_url targets macOS and the host arch" {
   run mr_download_url
-  [[ "$output" == *"actions-runner-osx-"* ]]
-  [[ "$output" == *".tar.gz"* ]]
+  [[ "$output" == *"actions-runner-osx-"* ]] || return 1
+  [[ "$output" == *".tar.gz"* ]] || return 1
   case "$(uname -m)" in
-    arm64) [[ "$output" == *"osx-arm64"* ]] ;;
-    *)     [[ "$output" == *"osx-x64"*   ]] ;;
+    arm64) [[ "$output" == *"osx-arm64"* ]] || return 1 ;;
+    *)     [[ "$output" == *"osx-x64"*   ]] || return 1 ;;
   esac
 }
 
@@ -287,14 +287,14 @@ teardown() {
   # No MR_TARBALL set: if it tried to download, it would fail.
   run mr_provision 2
   [ "$status" -eq 0 ]
-  [[ "$output" == *"already provisioned"* ]]
+  [[ "$output" == *"already provisioned"* ]] || return 1
 }
 
 @test "mr_provision fails clearly when the tarball is missing" {
   export MR_TARBALL="${MR_TESTDIR}/nope.tar.gz"
   run mr_provision 3
   [ "$status" -eq 1 ]
-  [[ "$output" == *"not found"* ]]
+  [[ "$output" == *"not found"* ]] || return 1
 }
 
 @test "mr_provision fails cleanly on a corrupt tarball and leaves no partial install" {
@@ -309,7 +309,7 @@ teardown() {
   # LAST command in the function body (verified: a middle `[[ ]]` failure is
   # silently swallowed on this bash, unlike `[ ]` or a plain command) — so
   # this assertion must stay last, or it silently stops being enforced.
-  [[ "$output" == *"failed to extract"* ]]
+  [[ "$output" == *"failed to extract"* ]] || return 1
 }
 
 @test "mr_provision cleans up the partial directory before a bare caller aborts" {
@@ -335,7 +335,7 @@ teardown() {
   "
   [ "$status" -eq 1 ]
   [ ! -d "${MR_ROOT}/runner-8" ]
-  [[ "$output" == *"failed to extract"* ]]
+  [[ "$output" == *"failed to extract"* ]] || return 1
 }
 
 @test "mr__discard_runner_dir refuses a path outside MR_ROOT" {

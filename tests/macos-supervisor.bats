@@ -20,8 +20,8 @@ teardown() {
 @test "supervisor runs one full registration cycle" {
   MR_MAX_CYCLES=1 run "${SUP}" 1
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Configuring runner"* ]]
-  [[ "$output" == *"served a job"* ]]
+  [[ "$output" == *"Configuring runner"* ]] || return 1
+  [[ "$output" == *"served a job"* ]] || return 1
 }
 
 @test "supervisor leaves no stale config after a cycle" {
@@ -37,15 +37,15 @@ teardown() {
 @test "supervisor recovers from stale config left by a hard kill" {
   touch "${RUNNER_DIR}/.runner" "${RUNNER_DIR}/.credentials"
   MR_MAX_CYCLES=1 run "${SUP}" 1
-  [[ "$output" == *"Stale local config found"* ]]
-  [[ "$output" != *"already configured"* ]]
+  [[ "$output" == *"Stale local config found"* ]] || return 1
+  [[ "$output" != *"already configured"* ]] || return 1
 }
 
 @test "supervisor backs off when registration fails" {
   export RC_STUB_CURL_FAIL=1
   MR_MAX_CYCLES=2 run "${SUP}" 1
-  [[ "$output" == *"Failed to obtain a registration token"* ]]
-  [[ "$output" == *"Backing off"* ]]
+  [[ "$output" == *"Failed to obtain a registration token"* ]] || return 1
+  [[ "$output" == *"Backing off"* ]] || return 1
   # The stubbed sleep records durations instead of waiting.
   [ -s "${RC_STUB_SLEEP_LOG}" ]
 }
@@ -55,8 +55,8 @@ teardown() {
   MR_MAX_CYCLES=3 run "${SUP}" 1
   run cat "${RC_STUB_SLEEP_LOG}"
   # attempt 1 -> 2s, attempt 2 -> 4s, attempt 3 -> 8s
-  [[ "$output" == *"2"* ]]
-  [[ "$output" == *"4"* ]]
+  [[ "$output" == *"2"* ]] || return 1
+  [[ "$output" == *"4"* ]] || return 1
 }
 
 @test "supervisor does not back off on a successful cycle" {
@@ -91,7 +91,7 @@ STUB
 @test "supervisor requires a runner number" {
   run "${SUP}"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"runner number"* ]]
+  [[ "$output" == *"runner number"* ]] || return 1
 }
 
 @test "supervisor wipes the workspace but preserves runner caches" {
@@ -133,8 +133,8 @@ STUB
 
   run cat "${MR_TESTDIR}/sup.log"
   # The job completed before the loop exited — a drain, not a kill.
-  [[ "$output" == *"finished job"* ]]
-  [[ "$output" == *"Shutdown requested"* ]]
+  [[ "$output" == *"finished job"* ]] || return 1
+  [[ "$output" == *"Shutdown requested"* ]] || return 1
   [ ! -f "${RUNNER_DIR}/.runner" ]
 }
 

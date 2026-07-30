@@ -28,21 +28,21 @@ teardown() {
   unset GITHUB_PAT
   run rc_require_env
   [ "$status" -ne 0 ]
-  [[ "$output" == *"GITHUB_PAT"* ]]
+  [[ "$output" == *"GITHUB_PAT"* ]] || return 1
 }
 
 @test "rc_require_env fails when GITHUB_REPO is entirely unset" {
   unset GITHUB_REPO
   run rc_require_env
   [ "$status" -ne 0 ]
-  [[ "$output" == *"GITHUB_REPO"* ]]
+  [[ "$output" == *"GITHUB_REPO"* ]] || return 1
 }
 
 @test "rc_require_env fails when RUNNER_HOME is missing" {
   unset RUNNER_HOME
   run rc_require_env
   [ "$status" -ne 0 ]
-  [[ "$output" == *"RUNNER_HOME"* ]]
+  [[ "$output" == *"RUNNER_HOME"* ]] || return 1
 }
 
 @test "rc_derive_urls builds repo-level URLs" {
@@ -78,21 +78,21 @@ teardown() {
   rc_derive_urls
   rc_fetch_token registration
   run cat "${RC_STUB_CURL_LOG}"
-  [[ "$output" == *"/actions/runners/registration-token"* ]]
+  [[ "$output" == *"/actions/runners/registration-token"* ]] || return 1
 }
 
 @test "rc_fetch_token hits the remove-token endpoint" {
   rc_derive_urls
   rc_fetch_token remove
   run cat "${RC_STUB_CURL_LOG}"
-  [[ "$output" == *"/actions/runners/remove-token"* ]]
+  [[ "$output" == *"/actions/runners/remove-token"* ]] || return 1
 }
 
 @test "rc_fetch_token rejects an unknown kind" {
   rc_derive_urls
   run rc_fetch_token banana
   [ "$status" -eq 2 ]
-  [[ "$output" == *"banana"* ]]
+  [[ "$output" == *"banana"* ]] || return 1
 }
 
 @test "rc_fetch_token fails when curl fails" {
@@ -128,7 +128,7 @@ teardown() {
 @test "rc_default_labels starts with self-hosted and has three fields" {
   run rc_default_labels
   [ "$status" -eq 0 ]
-  [[ "$output" == "self-hosted,"* ]]
+  [[ "$output" == "self-hosted,"* ]] || return 1
   [ "$(echo "$output" | tr ',' '\n' | wc -l | tr -d ' ')" = "3" ]
 }
 
@@ -197,7 +197,7 @@ teardown() {
   rc_derive_urls
   touch "${RUNNER_HOME}/.runner"
   run rc_clear_stale_config
-  [[ "$output" == *"Stale local config found"* ]]
+  [[ "$output" == *"Stale local config found"* ]] || return 1
 }
 
 @test "rc_clear_stale_config still deletes files when the remove token fails" {
@@ -207,7 +207,7 @@ teardown() {
   run rc_clear_stale_config
   [ "$status" -eq 0 ]
   [ ! -f "${RUNNER_HOME}/.runner" ]
-  [[ "$output" == *"could not fetch a remove token"* ]]
+  [[ "$output" == *"could not fetch a remove token"* ]] || return 1
 }
 
 @test "rc_clear_stale_config succeeds when config.sh remove fails" {
@@ -256,7 +256,7 @@ BROKEN
   [ "$status" -eq 0 ]
   # Proves the remove-token fetch was genuinely attempted and failed,
   # rather than the function short-circuiting.
-  [[ "$output" == *"could not fetch a remove token"* ]]
+  [[ "$output" == *"could not fetch a remove token"* ]] || return 1
   # Proves cleanup still ran despite the failed fetch.
   [ ! -f "${RUNNER_HOME}/.runner" ]
   [ ! -f "${RUNNER_HOME}/.credentials" ]
@@ -268,7 +268,7 @@ BROKEN
   rc_clear_stale_config
   run env -C "${RUNNER_HOME}" ./config.sh --unattended
   [ "$status" -eq 0 ]
-  [[ "$output" != *"already configured"* ]]
+  [[ "$output" != *"already configured"* ]] || return 1
 }
 
 @test "rc_deregister passes the fetched remove token to config.sh" {
@@ -277,7 +277,7 @@ BROKEN
   touch "${RUNNER_HOME}/.runner"
   rc_deregister
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"remove --token RM-TOKEN-9"* ]]
+  [[ "$output" == *"remove --token RM-TOKEN-9"* ]] || return 1
 }
 
 @test "rc_wipe_workspace recreates the directory empty" {
@@ -308,7 +308,7 @@ BROKEN
 @test "rc_wipe_workspace refuses the root directory" {
   run rc_wipe_workspace "/"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"refusing"* ]]
+  [[ "$output" == *"refusing"* ]] || return 1
   [ -d /etc ]
 }
 
@@ -316,13 +316,13 @@ BROKEN
   unset RUNNER_WORKDIR
   run rc_wipe_workspace ""
   [ "$status" -eq 1 ]
-  [[ "$output" == *"refusing"* ]]
+  [[ "$output" == *"refusing"* ]] || return 1
 }
 
 @test "rc_wipe_workspace refuses a path containing .." {
   run rc_wipe_workspace "${RC_TESTDIR}/_work/../escape"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"refusing"* ]]
+  [[ "$output" == *"refusing"* ]] || return 1
 }
 
 @test "rc_wipe_workspace preserves _actions and _tool while removing other entries" {
@@ -390,8 +390,8 @@ BROKEN
 
 @test "rc_backoff reports the caller's attempt number, not the clamped one" {
   run rc_backoff 64
-  [[ "$output" == *"(attempt 64)"* ]]
-  [[ "$output" == *"Backing off 300s"* ]]
+  [[ "$output" == *"(attempt 64)"* ]] || return 1
+  [[ "$output" == *"Backing off 300s"* ]] || return 1
 }
 
 @test "rc_configure registers with ephemeral and replace" {
@@ -399,17 +399,17 @@ BROKEN
   run rc_configure "runner-1"
   [ "$status" -eq 0 ]
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--ephemeral"* ]]
-  [[ "$output" == *"--replace"* ]]
-  [[ "$output" == *"--unattended"* ]]
+  [[ "$output" == *"--ephemeral"* ]] || return 1
+  [[ "$output" == *"--replace"* ]] || return 1
+  [[ "$output" == *"--unattended"* ]] || return 1
 }
 
 @test "rc_configure passes the runner name and URL" {
   rc_derive_urls
   rc_configure "runner-42"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--name runner-42"* ]]
-  [[ "$output" == *"--url https://github.com/acme/widgets"* ]]
+  [[ "$output" == *"--name runner-42"* ]] || return 1
+  [[ "$output" == *"--url https://github.com/acme/widgets"* ]] || return 1
 }
 
 @test "rc_configure uses the fetched registration token" {
@@ -417,7 +417,7 @@ BROKEN
   export RC_STUB_CURL_TOKEN="TOK-XYZ"
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--token TOK-XYZ"* ]]
+  [[ "$output" == *"--token TOK-XYZ"* ]] || return 1
 }
 
 @test "rc_configure derives labels when RUNNER_LABELS is unset" {
@@ -425,7 +425,7 @@ BROKEN
   unset RUNNER_LABELS
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--labels self-hosted,"* ]]
+  [[ "$output" == *"--labels self-hosted,"* ]] || return 1
 }
 
 @test "rc_configure honours an explicit RUNNER_LABELS override" {
@@ -434,7 +434,7 @@ BROKEN
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
   # Anchored on the next flag so an appended derived label would fail.
-  [[ "$output" == *"--labels self-hosted,custom,gpu --runnergroup"* ]]
+  [[ "$output" == *"--labels self-hosted,custom,gpu --runnergroup"* ]] || return 1
 }
 
 @test "rc_configure defaults the runner group to Default" {
@@ -442,7 +442,7 @@ BROKEN
   unset RUNNER_GROUP
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--runnergroup Default"* ]]
+  [[ "$output" == *"--runnergroup Default"* ]] || return 1
 }
 
 @test "rc_configure fails when no registration token is available" {
@@ -450,7 +450,7 @@ BROKEN
   export RC_STUB_CURL_FAIL=1
   run rc_configure "runner-1"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Failed to obtain a registration token"* ]]
+  [[ "$output" == *"Failed to obtain a registration token"* ]] || return 1
 }
 
 @test "rc_configure propagates a config.sh failure" {
@@ -458,14 +458,14 @@ BROKEN
   touch "${RUNNER_HOME}/.runner"
   run rc_configure "runner-1"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"already configured"* ]]
+  [[ "$output" == *"already configured"* ]] || return 1
 }
 
 @test "rc_configure returns 1 when called without a runner name" {
   rc_derive_urls
   run rc_configure
   [ "$status" -eq 1 ]
-  [[ "$output" == *"requires a runner name"* ]]
+  [[ "$output" == *"requires a runner name"* ]] || return 1
 }
 
 @test "rc_configure honours an explicit RUNNER_GROUP" {
@@ -473,7 +473,7 @@ BROKEN
   export RUNNER_GROUP="gpu-pool"
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--runnergroup gpu-pool"* ]]
+  [[ "$output" == *"--runnergroup gpu-pool"* ]] || return 1
 }
 
 @test "rc_configure honours an explicit RUNNER_WORKDIR" {
@@ -481,7 +481,7 @@ BROKEN
   export RUNNER_WORKDIR="/tmp/custom-work"
   rc_configure "runner-1"
   run cat "${RC_STUB_CONFIG_LOG}"
-  [[ "$output" == *"--work /tmp/custom-work"* ]]
+  [[ "$output" == *"--work /tmp/custom-work"* ]] || return 1
 }
 
 @test "rc_configure missing name is catchable in a conditional" {
