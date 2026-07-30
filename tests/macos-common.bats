@@ -177,3 +177,68 @@ teardown() {
   run ls "${HOME}/Library/LaunchAgents"
   [[ "$output" != *".tmp"* ]]
 }
+
+@test "mr_domain uses the current uid" {
+  run mr_domain
+  [ "$output" = "gui/$(id -u)" ]
+}
+
+@test "mr_bootstrap enables before bootstrapping" {
+  mr_render_plist 1 /opt/sup.sh
+  run mr_bootstrap 1
+  [ "$status" -eq 0 ]
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  # enable must precede bootstrap: a disabled label silently refuses to load.
+  [[ "$output" == *"enable gui/$(id -u)/com.ghrunner.test.1"* ]]
+  [[ "$output" == *"bootstrap gui/$(id -u)"* ]]
+  local enable_line bootstrap_line
+  enable_line=$(grep -n 'enable ' "${MR_STUB_LAUNCHCTL_LOG}" | head -1 | cut -d: -f1)
+  bootstrap_line=$(grep -n 'bootstrap ' "${MR_STUB_LAUNCHCTL_LOG}" | head -1 | cut -d: -f1)
+  [ "$enable_line" -lt "$bootstrap_line" ]
+}
+
+@test "mr_bootstrap passes the plist path to bootstrap" {
+  mr_render_plist 1 /opt/sup.sh
+  mr_bootstrap 1
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  [[ "$output" == *"${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist"* ]]
+}
+
+@test "mr_bootout calls bootout with the label" {
+  run mr_bootout 1
+  [ "$status" -eq 0 ]
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]]
+}
+
+@test "mr_bootout succeeds when the agent was never loaded" {
+  export MR_STUB_LAUNCHCTL_FAIL=1
+  run mr_bootout 1
+  [ "$status" -eq 0 ]
+}
+
+@test "mr_disable writes the durable disable flag AND boots out" {
+  run mr_disable 1
+  [ "$status" -eq 0 ]
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  # `disable` is the durable half — bootout alone is undone at next login.
+  [[ "$output" == *"disable gui/$(id -u)/com.ghrunner.test.1"* ]]
+  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]]
+}
+
+@test "mr_disable succeeds even when launchctl fails" {
+  export MR_STUB_LAUNCHCTL_FAIL=1
+  run mr_disable 1
+  [ "$status" -eq 0 ]
+}
+
+@test "mr_is_loaded returns 0 when launchctl print succeeds" {
+  run mr_is_loaded 1
+  [ "$status" -eq 0 ]
+}
+
+@test "mr_is_loaded returns 1 when launchctl print fails" {
+  export MR_STUB_LAUNCHCTL_FAIL=1
+  run mr_is_loaded 1
+  [ "$status" -eq 1 ]
+}

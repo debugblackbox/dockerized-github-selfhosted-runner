@@ -127,3 +127,47 @@ mr_render_plist() {
 
   mv "${tmp}" "${out}"
 }
+
+# The launchd domain for the current user's GUI session.
+mr_domain() {
+  printf 'gui/%s' "$(id -u)"
+}
+
+# Load runner N's agent and clear any durable disable flag.
+#
+# `enable` MUST come first: once a label has been disabled, launchd refuses to
+# bootstrap it and reports success anyway, which looks like a silent no-op.
+mr_bootstrap() {
+  local number="${1:?mr_bootstrap requires a runner number}"
+  local domain
+  domain="$(mr_domain)"
+
+  launchctl enable "${domain}/$(mr_label "${number}")" 2>/dev/null || true
+  launchctl bootstrap "${domain}" "$(mr_plist_path "${number}")"
+}
+
+# Unload runner N's agent. Always returns 0 — "not loaded" is a normal state
+# when stopping something that was never started.
+mr_bootout() {
+  local number="${1:?mr_bootout requires a runner number}"
+  launchctl bootout "$(mr_domain)/$(mr_label "${number}")" 2>/dev/null || true
+  return 0
+}
+
+# Stop runner N in a way that survives a reboot.
+#
+# `bootout` alone is NOT durable: a plist in ~/Library/LaunchAgents is
+# re-bootstrapped at the next login. `disable` writes launchd's override
+# database, which persists. Both are required.
+mr_disable() {
+  local number="${1:?mr_disable requires a runner number}"
+  launchctl disable "$(mr_domain)/$(mr_label "${number}")" 2>/dev/null || true
+  mr_bootout "${number}"
+  return 0
+}
+
+# Is runner N's agent currently loaded?
+mr_is_loaded() {
+  local number="${1:?mr_is_loaded requires a runner number}"
+  launchctl print "$(mr_domain)/$(mr_label "${number}")" >/dev/null 2>&1
+}
