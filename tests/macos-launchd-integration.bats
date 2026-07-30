@@ -17,7 +17,19 @@ setup() {
   [ "$(uname -s)" = "Darwin" ] || skip "macOS only"
 
   LD_TESTDIR="$(mktemp -d)"
-  LD_LABEL="com.ghrunner.itest.$$"
+
+  # A STABLE label, deliberately not suffixed with $$.
+  #
+  # One test must call `launchctl disable` (proving the override persists is the
+  # whole point). Teardown calls `launchctl enable` to undo it — but `enable`
+  # only flips the entry to "enabled", it does not remove it, and the override
+  # database is root-owned so it cannot be pruned without sudo. With a
+  # per-run-unique label every run would leave a new permanent entry and they
+  # would accumulate without bound. A fixed label reuses one entry forever.
+  #
+  # Safe because this file is not run in parallel and teardown always boots the
+  # agent out, so no two runs can hold the same label simultaneously.
+  LD_LABEL="com.ghrunner.itest"
   LD_PLIST="${HOME}/Library/LaunchAgents/${LD_LABEL}.plist"
   LD_DOMAIN="gui/$(id -u)"
   LD_MARKER="${LD_TESTDIR}/ran"
