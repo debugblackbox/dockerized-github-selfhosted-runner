@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+#
+# Manage a fleet of native macOS GitHub Actions runners.
+#
+#   ./runners up N      provision, install, and start N runners (declarative)
+#   ./runners stop      stop now AND stay stopped across reboot
+#   ./runners start     start again after a stop
+#   ./runners down      stop, deregister, and remove everything
+#   ./runners status    show per-runner state
+#   ./runners logs N    follow runner N's log
+#
+# Reads .env from this directory if present.
+
+set -euo pipefail
+
+MR_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# shellcheck source=lib/macos-common.sh
+# shellcheck disable=SC1091 # source= is correct; shellcheck only follows it
+# when the target is also passed as a shellcheck input file (see repo's
+# task-4 report for the confirmed single-file-invocation false positive).
+. "${MR_LIB_PATH:-${MR_SELF_DIR}/lib/macos-common.sh}"
+
+if [ -f "${MR_SELF_DIR}/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091  # operator-supplied, path known only at runtime
+  . "${MR_SELF_DIR}/.env"
+  set +a
+fi
+
+mr_usage() {
+  cat >&2 <<'USAGE'
+Usage: runners <command> [args]
+
+  up N       Provision, install, and start N runners. Declarative — runners
+             numbered above N are torn down.
+  start      Start all provisioned runners (clears the disable flag).
+  stop       Stop all runners now, and keep them stopped across reboot.
+  down       Stop, deregister, and remove all plists and runner directories.
+  status     Show each runner's provisioned / loaded state.
+  logs N     Follow runner N's log.
+USAGE
+}
+
+# Highest runner number currently provisioned, or 0 when the fleet is empty.
+mr_max_provisioned() {
+  local dir
+  local n
+  local max=0
+  for dir in "${MR_ROOT}"/runner-*; do
+    [ -d "${dir}" ] || continue
+    n="${dir##*/runner-}"
+    case "${n}" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    if [ "${n}" -gt "${max}" ]; then
+      max="${n}"
+    fi
+  done
+  printf '%s' "${max}"
+}
+
+# Remove one runner entirely: disable, delete plist, delete directory.
+mr_remove_runner() {
+  local number="$1"
+  mr_disable "${number}"
+  rm -f "$(mr_plist_path "${number}")"
+  rm -rf "$(mr_runner_dir "${number}")"
+  echo "[runners] Removed runner-${number}."
+}
+
+mr_cmd_up() {
+  local count="${1:-}"
+  case "${count}" in
+    ''|*[!0-9]*) echo "[runners] ERROR: 'up' requires a positive integer count." >&2; return 1 ;;
+  esac
+  if [ "${count}" -lt 1 ]; then
+    echo "[runners] ERROR: 'up' requires a positive integer count." >&2
+    return 1
+  fi
+
+  mr_preflight
+
+  local existing
+  existing="$(mr_max_provisioned)"
+
+  # Declarative: shed anything above the requested count first.
+  local n="${count}"
+  while [ "${n}" -lt "${existing}" ]; do
+    n=$(( n + 1 ))
+    mr_remove_runner "${n}"
+  done
+
+  local failed=0
+  n=1
+  while [ "${n}" -le "${count}" ]; do
+    mr_provision "${n}"
+    mr_render_plist "${n}" "${MR_SELF_DIR}/supervisor.sh"
+    if mr_bootstrap "${n}"; then
+      echo "[runners] runner-${n} started ($(mr_label "${n}"))."
+    else
+      echo "[runners] ERROR: runner-${n} failed to start ($(mr_label "${n}"))." >&2
+      failed=$(( failed + 1 ))
+    fi
+    n=$(( n + 1 ))
+  done
+
+  if [ "${failed}" -gt 0 ]; then
+    echo "[runners] ${failed} of ${count} runner(s) failed to start." >&2
+    return 1
+  fi
+  echo "[runners] ${count} runner(s) up."
+}
+
+mr_cmd_stop() {
+  local max
+  max="$(mr_max_provisioned)"
+  if [ "${max}" -eq 0 ]; then
+    echo "[runners] No runners to stop."
+    return 0
+  fi
+  local n=1
+  while [ "${n}" -le "${max}" ]; do
+    if [ -d "$(mr_runner_dir "${n}")" ]; then
+      mr_disable "${n}"
+      echo "[runners] runner-${n} stopped and disabled across reboot."
+    fi
+    n=$(( n + 1 ))
+  done
+}
+
+mr_cmd_start() {
+  local max
+  max="$(mr_max_provisioned)"
+  if [ "${max}" -eq 0 ]; then
+    echo "[runners] No runners provisioned. Run 'runners up N' first."
+    return 0
+  fi
+  local n=1
+  while [ "${n}" -le "${max}" ]; do
+    if [ -f "$(mr_plist_path "${n}")" ]; then
+      mr_bootstrap "${n}"
+      echo "[runners] runner-${n} started."
+    fi
+    n=$(( n + 1 ))
+  done
+}
+
+mr_cmd_down() {
+  local max
+  max="$(mr_max_provisioned)"
+  if [ "${max}" -eq 0 ]; then
+    echo "[runners] Nothing to tear down."
+    return 0
+  fi
+  local n=1
+  while [ "${n}" -le "${max}" ]; do
+    if [ -d "$(mr_runner_dir "${n}")" ] || [ -f "$(mr_plist_path "${n}")" ]; then
+      mr_remove_runner "${n}"
+    fi
+    n=$(( n + 1 ))
+  done
+  echo "[runners] Fleet removed."
+}
+
+mr_cmd_status() {
+  local max
+  max="$(mr_max_provisioned)"
+  if [ "${max}" -eq 0 ]; then
+    echo "[runners] No runners provisioned."
+    return 0
+  fi
+
+  printf '%-12s %-14s %-10s %s\n' "RUNNER" "STATE" "LOADED" "LABEL"
+  local n=1
+  local state
+  local loaded
+  while [ "${n}" -le "${max}" ]; do
+    if [ -d "$(mr_runner_dir "${n}")" ]; then
+      if [ -x "$(mr_runner_dir "${n}")/config.sh" ]; then
+        state="provisioned"
+      else
+        state="incomplete"
+      fi
+      if mr_is_loaded "${n}"; then
+        loaded="yes"
+      else
+        loaded="no"
+      fi
+      printf '%-12s %-14s %-10s %s\n' "runner-${n}" "${state}" "${loaded}" "$(mr_label "${n}")"
+    fi
+    n=$(( n + 1 ))
+  done
+}
+
+mr_cmd_logs() {
+  local number="${1:-}"
+  case "${number}" in
+    ''|*[!0-9]*) echo "[runners] ERROR: 'logs' requires a runner number." >&2; return 1 ;;
+  esac
+  local log
+  log="$(mr_log_path "${number}")"
+  if [ ! -f "${log}" ]; then
+    echo "[runners] ERROR: no log at ${log}" >&2
+    return 1
+  fi
+  tail -f "${log}"
+}
+
+case "${1:-}" in
+  up)     shift; mr_cmd_up "${1:-}" ;;
+  start)  mr_cmd_start ;;
+  stop)   mr_cmd_stop ;;
+  down)   mr_cmd_down ;;
+  status) mr_cmd_status ;;
+  logs)   shift; mr_cmd_logs "${1:-}" ;;
+  *)      mr_usage; exit 1 ;;
+esac

@@ -1,0 +1,129 @@
+#!/usr/bin/env bats
+
+load 'helpers/macos-setup'
+
+setup() {
+  set -o pipefail
+  mr_test_setup
+  CLI="${BATS_TEST_DIRNAME}/../macos/runners"
+
+  # A tiny fixture tarball so `up` never downloads anything.
+  local stage="${MR_TESTDIR}/stage"
+  mkdir -p "${stage}"
+  printf '#!/usr/bin/env bash\ntouch .runner\n' > "${stage}/config.sh"
+  printf '#!/usr/bin/env bash\necho ran\n' > "${stage}/run.sh"
+  chmod +x "${stage}/config.sh" "${stage}/run.sh"
+  tar -czf "${MR_TESTDIR}/runner.tar.gz" -C "${stage}" .
+  export MR_TARBALL="${MR_TESTDIR}/runner.tar.gz"
+}
+
+teardown() {
+  mr_test_teardown
+}
+
+@test "up provisions the requested number of runners" {
+  run "${CLI}" up 2
+  [ "$status" -eq 0 ]
+  [ -x "${MR_ROOT}/runner-1/config.sh" ]
+  [ -x "${MR_ROOT}/runner-2/config.sh" ]
+}
+
+@test "up renders a plist per runner" {
+  "${CLI}" up 2
+  [ -f "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist" ]
+  [ -f "${HOME}/Library/LaunchAgents/com.ghrunner.test.2.plist" ]
+}
+
+@test "up bootstraps each runner" {
+  "${CLI}" up 2
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  [[ "$output" == *"bootstrap gui/$(id -u)"* ]] || return 1
+  [ "$(grep -c 'bootstrap ' "${MR_STUB_LAUNCHCTL_LOG}")" = "2" ]
+}
+
+@test "up is declarative and tears down runners above the new count" {
+  "${CLI}" up 3
+  [ -d "${MR_ROOT}/runner-3" ]
+  "${CLI}" up 1
+  [ -d "${MR_ROOT}/runner-1" ]
+  [ ! -d "${MR_ROOT}/runner-3" ]
+  [ ! -f "${HOME}/Library/LaunchAgents/com.ghrunner.test.3.plist" ]
+}
+
+@test "up rejects a non-numeric count" {
+  run "${CLI}" up banana
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"positive integer"* ]] || return 1
+}
+
+@test "up rejects a count of zero" {
+  run "${CLI}" up 0
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"positive integer"* ]] || return 1
+}
+
+@test "up reports failures and returns non-zero without aborting mid-fleet" {
+  export MR_STUB_LAUNCHCTL_FAIL=1
+  run "${CLI}" up 2
+  [ "$status" -ne 0 ]
+  # Both runners must still have been attempted — not aborted after the first.
+  [[ "$output" == *"runner-1 failed to start"* ]] || return 1
+  [[ "$output" == *"runner-2 failed to start"* ]] || return 1
+  [[ "$output" == *"2 of 2 runner(s) failed to start"* ]] || return 1
+}
+
+@test "stop disables every runner durably" {
+  "${CLI}" up 2
+  : > "${MR_STUB_LAUNCHCTL_LOG}"
+  run "${CLI}" stop
+  [ "$status" -eq 0 ]
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  # `disable` is what survives a reboot; bootout alone would not.
+  [ "$(grep -c 'disable gui/' "${MR_STUB_LAUNCHCTL_LOG}")" = "2" ]
+  [ "$(grep -c 'bootout gui/' "${MR_STUB_LAUNCHCTL_LOG}")" = "2" ]
+}
+
+@test "start re-enables every runner" {
+  "${CLI}" up 2
+  "${CLI}" stop
+  : > "${MR_STUB_LAUNCHCTL_LOG}"
+  run "${CLI}" start
+  [ "$status" -eq 0 ]
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  [ "$(grep -c 'enable gui/' "${MR_STUB_LAUNCHCTL_LOG}")" = "2" ]
+}
+
+@test "down removes plists and runner directories" {
+  "${CLI}" up 2
+  run "${CLI}" down
+  [ "$status" -eq 0 ]
+  [ ! -f "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist" ]
+  [ ! -d "${MR_ROOT}/runner-1" ]
+  [ ! -d "${MR_ROOT}/runner-2" ]
+}
+
+@test "status reports each runner's state" {
+  "${CLI}" up 1
+  run "${CLI}" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"runner-1"* ]] || return 1
+  [[ "$output" == *"provisioned"* ]] || return 1
+}
+
+@test "status on an empty fleet says so instead of failing" {
+  run "${CLI}" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No runners"* ]] || return 1
+}
+
+@test "an unknown subcommand prints usage and fails" {
+  run "${CLI}" frobnicate
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage"* ]] || return 1
+}
+
+@test "no subcommand prints usage and fails" {
+  run "${CLI}"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage"* ]] || return 1
+}
