@@ -56,37 +56,74 @@ mr_preflight() {
 # BASH_SOURCE is available in bash 3.2.
 MR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Escape XML metacharacters so an interpolated value cannot break the plist.
+#
+# `&` MUST be replaced first: escaping `<` first would turn "a<b" into
+# "a&lt;b" and the subsequent `&` pass would mangle it to "a&amp;lt;b".
+# Verified on bash 3.2.57. No backslash before `&` in the replacement —
+# bash parameter substitution gives it no special meaning (unlike sed).
+mr__xml_escape() {
+  local s="${1:-}"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  printf '%s' "${s}"
+}
+
 # Render runner N's launchd agent plist.
 #   $1 — runner number
 #   $2 — absolute path to supervisor.sh
-# Returns 1 if the template is missing.
+# Returns 1 if the template is missing or the supervisor path is not absolute.
 mr_render_plist() {
   local number="${1:?mr_render_plist requires a runner number}"
   local supervisor="${2:?mr_render_plist requires a supervisor path}"
   local template="${MR_LIB_DIR}/../runner.plist.template"
-  local out
-  local log
+  local out log tmp line
+  local e_label e_sup e_num e_dir e_root e_prefix e_path e_log
 
   if [ ! -f "${template}" ]; then
     echo "[runners] ERROR: plist template not found at ${template}" >&2
     return 1
   fi
 
+  # launchd needs an absolute ProgramArguments path; a relative one renders a
+  # plausible plist that only fails later, at load time.
+  case "${supervisor}" in
+    /*) ;;
+    *)  echo "[runners] ERROR: supervisor path must be absolute: ${supervisor}" >&2; return 1 ;;
+  esac
+
   out="$(mr_plist_path "${number}")"
   log="$(mr_log_path "${number}")"
-
   mkdir -p "$(dirname "${out}")" "$(dirname "${log}")"
 
-  # `sed` with @@ delimiters: paths contain / so a / delimiter would break,
-  # and @@ cannot appear in plist XML we generate.
-  sed \
-    -e "s|@@LABEL@@|$(mr_label "${number}")|g" \
-    -e "s|@@SUPERVISOR@@|${supervisor}|g" \
-    -e "s|@@RUNNER_NUMBER@@|${number}|g" \
-    -e "s|@@RUNNER_DIR@@|$(mr_runner_dir "${number}")|g" \
-    -e "s|@@MR_ROOT@@|${MR_ROOT}|g" \
-    -e "s|@@PREFIX@@|${RUNNER_SERVICE_PREFIX:-com.ghrunner}|g" \
-    -e "s|@@PATH@@|${PATH}|g" \
-    -e "s|@@LOG@@|${log}|g" \
-    "${template}" > "${out}"
+  # Escape once, up front.
+  e_label="$(mr__xml_escape "$(mr_label "${number}")")"
+  e_sup="$(mr__xml_escape "${supervisor}")"
+  e_num="$(mr__xml_escape "${number}")"
+  e_dir="$(mr__xml_escape "$(mr_runner_dir "${number}")")"
+  e_root="$(mr__xml_escape "${MR_ROOT}")"
+  e_prefix="$(mr__xml_escape "${RUNNER_SERVICE_PREFIX:-com.ghrunner}")"
+  e_path="$(mr__xml_escape "${PATH}")"
+  e_log="$(mr__xml_escape "${log}")"
+
+  # Substitute with bash parameter expansion rather than sed: sed treats `&`
+  # in the replacement as "the matched text" and breaks outright if a value
+  # contains the `|` delimiter. Render to a temp file and move it into place,
+  # so a failure part-way cannot leave a truncated plist where a valid one was.
+  tmp="${out}.tmp.$$"
+  : > "${tmp}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line//@@LABEL@@/${e_label}}"
+    line="${line//@@SUPERVISOR@@/${e_sup}}"
+    line="${line//@@RUNNER_NUMBER@@/${e_num}}"
+    line="${line//@@RUNNER_DIR@@/${e_dir}}"
+    line="${line//@@MR_ROOT@@/${e_root}}"
+    line="${line//@@PREFIX@@/${e_prefix}}"
+    line="${line//@@PATH@@/${e_path}}"
+    line="${line//@@LOG@@/${e_log}}"
+    printf '%s\n' "${line}" >> "${tmp}"
+  done < "${template}"
+
+  mv "${tmp}" "${out}"
 }

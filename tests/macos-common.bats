@@ -136,3 +136,44 @@ teardown() {
   mr_render_plist 1 /opt/sup.sh
   [ -d "${HOME}/Library/Logs/ghrunner" ]
 }
+
+@test "mr_render_plist fails when the template is missing" {
+  MR_LIB_DIR="${MR_TESTDIR}/nowhere"
+  run mr_render_plist 1 /opt/sup.sh
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"template not found"* ]]
+}
+
+@test "mr_render_plist rejects a relative supervisor path" {
+  run mr_render_plist 1 relative/sup.sh
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"must be absolute"* ]]
+}
+
+@test "mr_render_plist survives an ampersand in an interpolated value" {
+  # sed would insert the MATCHED TEXT for '&' in its replacement, silently
+  # corrupting the plist. Verified: value "a&b" rendered as "a@@X@@b".
+  RUNNER_SERVICE_PREFIX="com.a&b"
+  run mr_render_plist 1 /opt/sup.sh
+  [ "$status" -eq 0 ]
+  run plutil -lint "$(mr_plist_path 1)"
+  [ "$status" -eq 0 ]
+  run plutil -extract Label raw -o - "$(mr_plist_path 1)"
+  [ "$output" = "com.a&b.1" ]
+}
+
+@test "mr_render_plist survives a pipe in an interpolated value" {
+  # '|' was the sed delimiter, so this used to be a hard sed syntax error
+  # that still truncated the output file.
+  MR_ROOT="${MR_TESTDIR}/we|rd"
+  run mr_render_plist 1 /opt/sup.sh
+  [ "$status" -eq 0 ]
+  run plutil -lint "$(mr_plist_path 1)"
+  [ "$status" -eq 0 ]
+}
+
+@test "mr_render_plist leaves no temp file behind" {
+  mr_render_plist 1 /opt/sup.sh
+  run ls "${HOME}/Library/LaunchAgents"
+  [[ "$output" != *".tmp"* ]]
+}
