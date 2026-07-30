@@ -21,6 +21,7 @@
 - **Do not modify `lib/runner-common.sh`.** It is merged and consumed by the Linux container. If this plan needs a library change, that is a finding to escalate, not an edit to make.
 - **`launchctl` must use the modern domain syntax** (`bootstrap`/`bootout`/`enable`/`disable` with `gui/<uid>`), never deprecated `load`/`unload`.
 - **Function prefix:** `mr_` for macOS-backend functions, to avoid collision with the library's `rc_`.
+- **`${1:?message}` in the `mr_*` path accessors is intentional, and settled — do not re-litigate it per task.** Plan 1 established that a function advertising a *return-code* contract must not use `${var:?}`, because it aborts the shell instead of returning. That rule does not bind here: `mr_runner_dir`, `mr_label`, `mr_plist_path`, `mr_log_path`, and the launchd wrappers are pure accessors with no return-code contract, and a missing argument is a programming error that should fail loudly and immediately rather than silently yield an empty path — an empty path fed to `rm -rf` is exactly the disaster to avoid. The convention is: `${var:?}` where there is no return-code contract and a bad argument is a caller bug; explicit `if` + `return 1` where the function documents return codes (`mr_preflight`, `mr_render_plist`, `mr_provision`, and every `mr_cmd_*`).
 - **Never install a launchd agent during automated tests** outside a uniquely-named test label that the test also removes. A leaked agent auto-starts at the user's next login.
 - **Spec:** `docs/superpowers/specs/2026-07-30-multi-os-runners-design.md` — sections 5 (supervisor loop) and 6 (lifecycle) govern.
 
@@ -760,10 +761,33 @@ teardown() {
   [[ "$output" == *"4"* ]]
 }
 
-@test "supervisor resets the failure counter after a success" {
-  # Fail once, then succeed: the next failure should restart at 2s, not escalate.
+@test "supervisor does not back off on a successful cycle" {
   MR_MAX_CYCLES=1 run "${SUP}" 1
   [ ! -s "${RC_STUB_SLEEP_LOG}" ]
+}
+
+@test "supervisor resets the failure counter after a success" {
+  # Make config.sh fail on the 1st and 3rd cycles but succeed on the 2nd, by
+  # counting invocations in a file. If the counter reset works, the 3rd cycle's
+  # backoff is 2s (attempt 1 again) rather than 8s (attempt 3).
+  cat > "${RUNNER_DIR}/config.sh" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "remove" ]; then rm -f .runner .credentials; exit 0; fi
+count=$(( $(cat "${MR_TESTDIR}/cfg-count" 2>/dev/null || echo 0) + 1 ))
+printf '%s' "${count}" > "${MR_TESTDIR}/cfg-count"
+case "${count}" in
+  2) touch .runner .credentials; exit 0 ;;
+  *) echo "stub config.sh: forced failure ${count}" >&2; exit 1 ;;
+esac
+STUB
+  chmod +x "${RUNNER_DIR}/config.sh"
+
+  MR_MAX_CYCLES=3 run "${SUP}" 1
+  run cat "${RC_STUB_SLEEP_LOG}"
+  # Two failures, each the FIRST after a reset, so both sleep 2s.
+  # Without the reset the second would be 4s.
+  [ "$output" = "2
+2" ]
 }
 
 @test "supervisor requires a runner number" {
@@ -1687,7 +1711,7 @@ Expected: all three report nothing present. A leak here would auto-start at the 
 bats tests/
 ```
 
-Expected: 68 (plan 1) + 30 + 10 + 13 + 4 = **125 tests**, all passing. Report the actual count.
+Expected: 68 (plan 1) + 30 + 11 + 13 + 4 = **126 tests**, all passing. Report the actual count — trust the count you observe over this figure.
 
 - [ ] **Step 5: Update the README**
 
