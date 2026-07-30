@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#
+# Per-runner supervisor loop for the macOS backend.
+#
+# launchd keeps ONE of these alive per runner. Each iteration performs one
+# complete ephemeral registration cycle: clear stale state, wipe the workspace,
+# register, serve exactly one job, deregister. Failures back off exponentially
+# so an expired PAT cannot hammer the GitHub API.
+#
+# Usage: supervisor.sh <runner_number>
+#
+# Environment:
+#   MR_MAX_CYCLES  bound the number of iterations (tests only; default unlimited)
+#   RC_LIB_PATH    override the shared library location (tests)
+#   MR_LIB_PATH    override the backend library location (tests)
+
+set -euo pipefail
+
+RUNNER_NUMBER="${1:-}"
+if [ -z "${RUNNER_NUMBER}" ]; then
+  echo "[runner] ERROR: supervisor.sh requires a runner number" >&2
+  exit 1
+fi
+
+MR_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# shellcheck source=lib/macos-common.sh
+# shellcheck disable=SC1091 # source= is correct; shellcheck only follows it
+# when the target is also passed as a shellcheck input file (see repo's
+# task-4 report for the confirmed single-file-invocation false positive).
+. "${MR_LIB_PATH:-${MR_SELF_DIR}/lib/macos-common.sh}"
+# shellcheck source=../lib/runner-common.sh
+# shellcheck disable=SC1091 # same false positive as above.
+. "${RC_LIB_PATH:-${MR_SELF_DIR}/../lib/runner-common.sh}"
+
+mr_preflight
+
+RUNNER_HOME="$(mr_runner_dir "${RUNNER_NUMBER}")"
+export RUNNER_HOME
+
+RUNNER_WORKDIR="${RUNNER_WORKDIR:-${RUNNER_HOME}/_work}"
+export RUNNER_WORKDIR
+
+RUNNER_NAME="${RUNNER_NAME:-runner-$(hostname -s)-${RUNNER_NUMBER}}"
+
+# rc_require_env aborts the shell via ${var:?} rather than returning, so it is
+# called bare and deliberately not wrapped in a conditional.
+rc_require_env
+rc_derive_urls
+
+# ── Graceful drain ────────────────────────────────────────────────────────────
+# SIGTERM sets a flag rather than exiting immediately, so an in-flight job is
+# allowed to finish. launchd sends SIGTERM on bootout.
+MR_STOP=0
+mr_request_stop() {
+  echo "[runner] Shutdown requested — will exit after the current job."
+  MR_STOP=1
+}
+trap mr_request_stop SIGTERM SIGINT
+
+# ── The loop ──────────────────────────────────────────────────────────────────
+cycles=0
+failures=0
+
+while true; do
+  if [ "${MR_STOP}" -eq 1 ]; then
+    break
+  fi
+
+  rc_clear_stale_config
+  rc_wipe_workspace
+
+  if rc_configure "${RUNNER_NAME}"; then
+    failures=0
+
+    echo "[runner] Starting …"
+    # run.sh serves exactly one job because the runner is --ephemeral.
+    # Tolerate a non-zero exit: GitHub tearing the runner down is normal.
+    ( cd "${RUNNER_HOME}" && ./run.sh ) || true
+
+    rc_deregister
+  else
+    failures=$(( failures + 1 ))
+    rc_backoff "${failures}"
+  fi
+
+  cycles=$(( cycles + 1 ))
+  if [ -n "${MR_MAX_CYCLES:-}" ] && [ "${cycles}" -ge "${MR_MAX_CYCLES}" ]; then
+    break
+  fi
+done
+
+rc_deregister
+echo "[runner] Supervisor for runner ${RUNNER_NUMBER} exiting after ${cycles} cycle(s)."
