@@ -137,3 +137,13 @@ STUB
   [[ "$output" == *"Shutdown requested"* ]]
   [ ! -f "${RUNNER_DIR}/.runner" ]
 }
+
+@test "supervisor does not deregister again after a completed cycle" {
+  # Each cycle already deregisters. A second unconditional call at exit would
+  # burn an extra remove-token request on every clean shutdown.
+  MR_MAX_CYCLES=1 run "${SUP}" 1
+  [ "$status" -eq 0 ]
+  # The stub curl logs every URL it is asked for; count the remove-token calls.
+  run grep -c 'remove-token' "${RC_STUB_CURL_LOG}"
+  [ "$output" = "1" ]
+}

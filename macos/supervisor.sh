@@ -61,6 +61,7 @@ trap mr_request_stop SIGTERM SIGINT
 # ── The loop ──────────────────────────────────────────────────────────────────
 cycles=0
 failures=0
+registered=0
 
 while true; do
   if [ "${MR_STOP}" -eq 1 ]; then
@@ -71,6 +72,7 @@ while true; do
   rc_wipe_workspace
 
   if rc_configure "${RUNNER_NAME}"; then
+    registered=1
     failures=0
 
     echo "[runner] Starting …"
@@ -79,6 +81,7 @@ while true; do
     ( cd "${RUNNER_HOME}" && ./run.sh ) || true
 
     rc_deregister
+    registered=0
   else
     failures=$(( failures + 1 ))
     rc_backoff "${failures}"
@@ -90,5 +93,13 @@ while true; do
   fi
 done
 
-rc_deregister
+# Only reachable if we exited while a registration was still live. The loop
+# structure makes that unreachable today — each cycle deregisters before
+# looping — but keeping the invariant explicit avoids leaking a live
+# registration if the loop body ever grows another exit path. Skipping it when
+# nothing is registered avoids a pointless remove-token API call on every
+# clean shutdown.
+if [ "${registered}" -eq 1 ]; then
+  rc_deregister
+fi
 echo "[runner] Supervisor for runner ${RUNNER_NUMBER} exiting after ${cycles} cycle(s)."
