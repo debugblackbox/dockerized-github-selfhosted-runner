@@ -8,12 +8,13 @@ Ephemeral, horizontally scalable GitHub Actions runners you can bring up with a 
 |---|---|---|
 | **Linux** | Docker containers, scaled with Compose | ✅ Available |
 | **macOS** | Native processes supervised by launchd | ✅ Available |
-| **Windows** | Native processes as Windows services | 🚧 Designed, not implemented |
+| **Windows** | Native processes as Windows services | ⚠️ Implemented, integration unverified |
 
 macOS and Windows are specified in
 [docs/superpowers/specs/2026-07-30-multi-os-runners-design.md](docs/superpowers/specs/2026-07-30-multi-os-runners-design.md).
-macOS is implemented — see [macOS runners](#macos-runners) below. Windows is not written yet — the
-Windows commands in that document do not work today.
+macOS is implemented — see [macOS runners](#macos-runners) below. Windows is implemented — see
+[Windows runners](#windows-runners) below — but no part of its service integration has ever been
+exercised; read [`windows/VERIFY.md`](windows/VERIFY.md) before relying on it.
 
 > [!NOTE]
 > macOS cannot run in a container (Apple licences macOS virtualisation only on Apple hardware, and
@@ -207,6 +208,91 @@ ownership and keychain access for jobs.
 
 ---
 
+## Windows runners
+
+Native processes managed as Windows services — Windows containers require a Windows Docker host,
+so this backend runs the runner binary directly, supervised by a service.
+
+> [!CAUTION]
+> **No part of this backend has ever executed.** It was developed and unit-tested on macOS; there
+> is no Windows machine in the loop, and Docker's server here is Linux, so there is no Windows
+> container path either. The macOS backend shipped ten defects found only once it ran for real,
+> and all three blocking ones were in this same seam — between the CLI and the OS service manager.
+> Before relying on this backend, work through **[`windows/VERIFY.md`](windows/VERIFY.md)**, a
+> first-run checklist written on the assumption that it will surface real defects the same way.
+
+### Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| Windows with PowerShell 7.x | Windows PowerShell 5.1 is not supported |
+| Elevated (Administrator) session | `up` and `down` create and delete Windows services |
+
+### Setup
+
+```powershell
+cd windows
+Copy-Item .env.example .env
+```
+
+Fill in `GITHUB_OWNER`, `GITHUB_REPO`, and `GITHUB_PAT`.
+
+### Commands
+
+| Task | Command |
+|---|---|
+| Start N runners | `.\runners.ps1 up -Count 3` |
+| Change the count | `.\runners.ps1 up -Count 5` |
+| Stop, and stay stopped across reboot | `.\runners.ps1 stop` |
+| Start again | `.\runners.ps1 start` |
+| Full teardown | `.\runners.ps1 down` |
+| Inspect | `.\runners.ps1 status` |
+| Follow a runner's log | `.\runners.ps1 logs -Number 1` |
+
+`up -Count N` is declarative: `up -Count 1` when three are running tears the other two down. `up`
+and `down` require an elevated session because they create and delete Windows services; `start`,
+`stop`, `status`, and `logs` do not.
+
+`stop` sets both switches — it stops the service now and sets its StartType to `Disabled`, so the
+runner stays down through a reboot until you run `start`. Stopping the service alone would not
+survive a reboot.
+
+### Where things live
+
+| | Path |
+|---|---|
+| Runner directories | `C:\actions-runners\runner-<n>\` |
+| Staged runtime | `C:\actions-runners\.runtime\` |
+| Windows services | `ghrunner-<n>` |
+| Logs | `C:\actions-runners\logs\<n>.log` |
+
+(`RUNNER_ROOT` overrides the `C:\actions-runners` prefix; `RUNNER_SERVICE_PREFIX` overrides
+`ghrunner`.)
+
+### Why `up` stages a copy of itself outside the repo
+
+A Windows service runs under its own account and cannot rely on reading the operator's profile
+directory — the same class of problem the macOS backend hit when TCC denied launchd access to the
+repo. So `up` copies `Supervisor.ps1`, both shared modules, and `.env` into
+`C:\actions-runners\.runtime\` and points each service there instead of into the repo.
+
+Consequence: **after changing anything under `windows/`, or `.env`, re-run
+`.\runners.ps1 up -Count N`** to re-stage. Editing the repo alone does not affect already-running
+services. `C:\actions-runners\.runtime\.env` holds a copy of the PAT, restricted to Administrators
+and SYSTEM; `.\runners.ps1 down` removes it.
+
+### Two things to know
+
+**Runners share the machine.** Unlike the Linux containers, native runners share installed
+tooling, the filesystem, and any machine-level credentials. Each job gets a clean *workspace*, not
+a clean *machine*. Plan for periodic maintenance as caches and SDKs accumulate.
+
+**None of this has been exercised end-to-end.** Every claim in this section describes what the
+code is written to do, not what has been observed running. See
+[`windows/VERIFY.md`](windows/VERIFY.md).
+
+---
+
 ## Use the runners in a workflow
 
 ```yaml
@@ -225,7 +311,7 @@ RUNNER_LABELS=self-hosted,linux,arm64,production
 
 > [!WARNING]
 > `RUNNER_LABELS` is an absolute override, not an addition. If you reuse this `.env` on a Mac or
-> Windows host once those backends exist, the hardcoded `linux` label will mis-target your workflows.
+> Windows host, the hardcoded `linux` label will mis-target your workflows.
 
 ---
 
