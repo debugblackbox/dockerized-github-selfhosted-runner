@@ -64,3 +64,30 @@ teardown() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"jq"* ]]
 }
+
+@test "mr_plist_path fails when given no runner number" {
+  # Regression guard: the ${1:?} check must not be nested inside a $(...),
+  # where the subshell's non-zero exit is discarded and the function returns
+  # a plausible-but-wrong path like ".../LaunchAgents/.plist" with status 0.
+  run mr_plist_path
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"LaunchAgents/.plist"* ]]
+}
+
+@test "mr_label emits no trailing newline" {
+  local captured
+  captured="$(mr_label 2; printf 'X')"
+  [ "$captured" = "com.ghrunner.test.2X" ]
+}
+
+@test "mr_plist_path emits no trailing newline" {
+  local captured
+  captured="$(mr_plist_path 1; printf 'X')"
+  [ "$captured" = "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plistX" ]
+}
+
+@test "mr_log_path emits no trailing newline" {
+  local captured
+  captured="$(mr_log_path 4; printf 'X')"
+  [ "$captured" = "${HOME}/Library/Logs/ghrunner/4.logX" ]
+}

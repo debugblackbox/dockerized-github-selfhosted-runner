@@ -28,7 +28,8 @@ mr_label() {
 
 # Path to runner N's launchd agent plist.
 mr_plist_path() {
-  printf '%s/Library/LaunchAgents/%s.plist' "${HOME}" "$(mr_label "${1:?mr_plist_path requires a runner number}")"
+  local number="${1:?mr_plist_path requires a runner number}"
+  printf '%s/Library/LaunchAgents/%s.plist' "${HOME}" "$(mr_label "${number}")"
 }
 
 # Path to runner N's combined stdout/stderr log.
@@ -40,6 +41,8 @@ mr_log_path() {
 # particular is not present on a stock macOS.
 mr_preflight() {
   local tool
+  # Check jq first deliberately: it is the one absent from stock macOS, so it is
+  # the more useful thing to name when both are missing.
   for tool in jq curl; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
       echo "[runners] ERROR: '${tool}' not found on PATH. Install it (brew install ${tool})." >&2
