@@ -91,3 +91,48 @@ teardown() {
   captured="$(mr_log_path 4; printf 'X')"
   [ "$captured" = "${HOME}/Library/Logs/ghrunner/4.logX" ]
 }
+
+@test "mr_render_plist writes a plist to the expected path" {
+  run mr_render_plist 1 /opt/sup.sh
+  [ "$status" -eq 0 ]
+  [ -f "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist" ]
+}
+
+@test "mr_render_plist substitutes every placeholder" {
+  mr_render_plist 2 /opt/sup.sh
+  run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.2.plist"
+  [[ "$output" != *"@@"* ]]
+}
+
+@test "mr_render_plist embeds the label, supervisor, and runner number" {
+  mr_render_plist 2 /opt/sup.sh
+  run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.2.plist"
+  [[ "$output" == *"<string>com.ghrunner.test.2</string>"* ]]
+  [[ "$output" == *"<string>/opt/sup.sh</string>"* ]]
+  [[ "$output" == *"<string>2</string>"* ]]
+}
+
+@test "mr_render_plist embeds the log path and working directory" {
+  mr_render_plist 3 /opt/sup.sh
+  run cat "${HOME}/Library/LaunchAgents/com.ghrunner.test.3.plist"
+  [[ "$output" == *"${HOME}/Library/Logs/ghrunner/3.log"* ]]
+  [[ "$output" == *"${MR_ROOT}/runner-3"* ]]
+}
+
+@test "mr_render_plist output is valid plist XML" {
+  mr_render_plist 1 /opt/sup.sh
+  run plutil -lint "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist"
+  [ "$status" -eq 0 ]
+}
+
+@test "mr_render_plist keeps KeepAlive unconditional" {
+  mr_render_plist 1 /opt/sup.sh
+  run plutil -extract KeepAlive raw -o - "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist"
+  [ "$status" -eq 0 ]
+  [ "$output" = "true" ]
+}
+
+@test "mr_render_plist creates the log directory" {
+  mr_render_plist 1 /opt/sup.sh
+  [ -d "${HOME}/Library/Logs/ghrunner" ]
+}

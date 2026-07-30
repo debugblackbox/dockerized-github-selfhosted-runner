@@ -51,3 +51,42 @@ mr_preflight() {
   done
   return 0
 }
+
+# Directory containing this library, used to locate the plist template.
+# BASH_SOURCE is available in bash 3.2.
+MR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Render runner N's launchd agent plist.
+#   $1 — runner number
+#   $2 — absolute path to supervisor.sh
+# Returns 1 if the template is missing.
+mr_render_plist() {
+  local number="${1:?mr_render_plist requires a runner number}"
+  local supervisor="${2:?mr_render_plist requires a supervisor path}"
+  local template="${MR_LIB_DIR}/../runner.plist.template"
+  local out
+  local log
+
+  if [ ! -f "${template}" ]; then
+    echo "[runners] ERROR: plist template not found at ${template}" >&2
+    return 1
+  fi
+
+  out="$(mr_plist_path "${number}")"
+  log="$(mr_log_path "${number}")"
+
+  mkdir -p "$(dirname "${out}")" "$(dirname "${log}")"
+
+  # `sed` with @@ delimiters: paths contain / so a / delimiter would break,
+  # and @@ cannot appear in plist XML we generate.
+  sed \
+    -e "s|@@LABEL@@|$(mr_label "${number}")|g" \
+    -e "s|@@SUPERVISOR@@|${supervisor}|g" \
+    -e "s|@@RUNNER_NUMBER@@|${number}|g" \
+    -e "s|@@RUNNER_DIR@@|$(mr_runner_dir "${number}")|g" \
+    -e "s|@@MR_ROOT@@|${MR_ROOT}|g" \
+    -e "s|@@PREFIX@@|${RUNNER_SERVICE_PREFIX:-com.ghrunner}|g" \
+    -e "s|@@PATH@@|${PATH}|g" \
+    -e "s|@@LOG@@|${log}|g" \
+    "${template}" > "${out}"
+}
