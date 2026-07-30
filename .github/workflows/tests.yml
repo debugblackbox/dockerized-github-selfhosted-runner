@@ -1,0 +1,109 @@
+name: Tests
+
+# Manual trigger only, by choice. Note this means the suite does NOT gate pull
+# requests — it is a button, not a guard. To make it enforcing, add:
+#   pull_request:
+#     branches: [main]
+on:
+  workflow_dispatch:
+
+# These jobs deliberately run on GitHub-hosted runners, never `self-hosted`.
+# This repository *builds* the self-hosted runners, so testing on them would be
+# circular: a change that breaks runner registration would also break the job
+# meant to report the breakage.
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests, lint, and bash 3.2 constraints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bats and shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bats shellcheck jq
+          bats --version
+          shellcheck --version
+          jq --version
+
+      - name: Run the test suite
+        run: bats tests/
+
+      - name: Lint shell sources
+        run: shellcheck lib/runner-common.sh runner/entrypoint.sh tests/helpers/setup.bash
+
+      - name: Reject bash 4+ constructs in the shared library
+        # lib/runner-common.sh is sourced by macOS's system bash (3.2.57), so
+        # these constructs would break the macOS backend at runtime.
+        # Full-line comments are blanked first: the library's own header
+        # *mentions* the forbidden constructs while documenting the rule.
+        run: |
+          if sed 's/^[[:space:]]*#.*//' lib/runner-common.sh \
+            | grep -nE 'declare -A|\$\{[A-Za-z_][A-Za-z0-9_]*\^\^|\$\{[A-Za-z_][A-Za-z0-9_]*,,|mapfile|readarray|\[\[ -v '; then
+            echo "::error file=lib/runner-common.sh::bash 4+ construct found; the shared library must run on macOS bash 3.2"
+            exit 1
+          fi
+          echo "No bash 4+ constructs found."
+
+  bash32:
+    name: Verify against real bash 3.2 (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Confirm /bin/bash really is 3.2
+        # If Apple ever ships a newer /bin/bash, this gate stops being
+        # meaningful and we should know rather than silently pass.
+        run: |
+          /bin/bash --version | head -1
+          /bin/bash -c 'case "${BASH_VERSION}" in
+            3.2*) echo "bash 3.2 confirmed: ${BASH_VERSION}" ;;
+            *)    echo "::error::/bin/bash is ${BASH_VERSION}, not 3.2 — this gate no longer tests what it claims"; exit 1 ;;
+          esac'
+
+      - name: Parse the library under bash 3.2
+        run: /bin/bash -n lib/runner-common.sh
+
+      - name: Execute library functions under bash 3.2
+        # A parse check alone would miss constructs that only fail at runtime.
+        run: |
+          /bin/bash -euo pipefail -c '
+            . lib/runner-common.sh
+            labels=$(rc_default_labels)
+            echo "rc_default_labels -> ${labels}"
+            case "${labels}" in
+              self-hosted,macOS,*) ;;
+              *) echo "::error::unexpected labels on a macOS host: ${labels}"; exit 1 ;;
+            esac
+            GITHUB_OWNER=acme GITHUB_REPO=widgets rc_derive_urls
+            [ "${RC_REGISTRATION_URL}" = "https://github.com/acme/widgets" ]
+            echo "rc_derive_urls -> ${RC_REGISTRATION_URL}"
+          '
+
+      - name: Install bats and jq
+        # jq is required: rc_fetch_token parses the API response with it.
+        run: brew install bats-core jq
+
+      - name: Run the test suite on macOS
+        run: bats tests/
+
+  docker-build:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the runner image
+        # Guards the build-context move: the compose file sets `context: ..`
+        # so the Dockerfile's COPY can reach lib/. Building from inside
+        # runner/ would fail on `COPY lib/runner-common.sh`.
+        run: docker compose -f runner/docker-compose.yml build
+
+      - name: Confirm the shared library landed in the image
+        run: |
+          docker run --rm --entrypoint sh dbwrap-gh-runner:latest \
+            -c 'test -f /usr/local/lib/runner-common.sh && echo "library present"'

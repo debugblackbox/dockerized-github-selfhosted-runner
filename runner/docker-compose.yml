@@ -1,6 +1,6 @@
 # ── Docker Compose for self-hosted GitHub Actions Runners ──────────────
 #
-# 3 runners start by default (replicas: 3).
+# 2 runners start by default (replicas: 2, below).
 # Override count:  docker compose up --scale runner=N -d
 # Stop all:        docker compose down
 #
@@ -9,8 +9,8 @@
 services:
   runner:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: runner/Dockerfile
     image: dbwrap-gh-runner:latest
     restart: unless-stopped
 
@@ -26,7 +26,10 @@ services:
       GITHUB_PAT: ${GITHUB_PAT}
 
       # Optional overrides
-      RUNNER_LABELS: ${RUNNER_LABELS:-self-hosted,linux,arm64}
+      # Leave empty to let rc_default_labels derive self-hosted,<os>,<arch>
+      # from the host at container start (rc_configure uses the `:-` colon
+      # form, so an empty value here correctly falls through to that).
+      RUNNER_LABELS: ${RUNNER_LABELS:-}
       RUNNER_GROUP: ${RUNNER_GROUP:-Default}
       RUNNER_WORKDIR: ${RUNNER_WORKDIR:-/tmp/_work}
 
@@ -44,7 +47,7 @@ services:
       replicas: 2
       resources:
         limits:
-          cpus: "2.0" # max 1 core per runner — adjust to taste
+          cpus: "2.0" # max 2 cores per runner — adjust to taste
           memory: 4g
         reservations:
           cpus: "0.25" # guaranteed 0.25 cores at minimum
