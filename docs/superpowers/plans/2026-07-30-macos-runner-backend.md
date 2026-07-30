@@ -21,6 +21,7 @@
 - **Do not modify `lib/runner-common.sh`.** It is merged and consumed by the Linux container. If this plan needs a library change, that is a finding to escalate, not an edit to make.
 - **`launchctl` must use the modern domain syntax** (`bootstrap`/`bootout`/`enable`/`disable` with `gui/<uid>`), never deprecated `load`/`unload`.
 - **Function prefix:** `mr_` for macOS-backend functions, to avoid collision with the library's `rc_`.
+- **Never nest a `${1:?...}` guard inside a `$(...)`.** Bind the argument to a `local` first. Inside a command substitution the guard's non-zero exit is discarded when the substitution sits in another command's argument list, so the function returns status 0 with a garbage-but-plausible value. This was a real bug in this plan's own `mr_plist_path`, verified on bash 3.2.57 and fixed; do not reintroduce the shape anywhere.
 - **`${1:?message}` in the `mr_*` path accessors is intentional, and settled — do not re-litigate it per task.** Plan 1 established that a function advertising a *return-code* contract must not use `${var:?}`, because it aborts the shell instead of returning. That rule does not bind here: `mr_runner_dir`, `mr_label`, `mr_plist_path`, `mr_log_path`, and the launchd wrappers are pure accessors with no return-code contract, and a missing argument is a programming error that should fail loudly and immediately rather than silently yield an empty path — an empty path fed to `rm -rf` is exactly the disaster to avoid. The convention is: `${var:?}` where there is no return-code contract and a bad argument is a caller bug; explicit `if` + `return 1` where the function documents return codes (`mr_preflight`, `mr_render_plist`, `mr_provision`, and every `mr_cmd_*`).
 - **Never install a launchd agent during automated tests** outside a uniquely-named test label that the test also removes. A leaked agent auto-starts at the user's next login.
 - **Spec:** `docs/superpowers/specs/2026-07-30-multi-os-runners-design.md` — sections 5 (supervisor loop) and 6 (lifecycle) govern.
@@ -271,8 +272,15 @@ mr_label() {
 }
 
 # Path to runner N's launchd agent plist.
+#
+# The argument is bound to a local BEFORE use. Writing the guard inline as
+# "$(mr_label "${1:?...}")" silently defeats it: the ${1:?} fires inside the
+# command-substitution subshell, whose non-zero exit is discarded because it
+# sits in a printf argument — the function then returns status 0 and a
+# plausible-looking ".../LaunchAgents/.plist". Verified on bash 3.2.57.
 mr_plist_path() {
-  printf '%s/Library/LaunchAgents/%s.plist' "${HOME}" "$(mr_label "${1:?mr_plist_path requires a runner number}")"
+  local number="${1:?mr_plist_path requires a runner number}"
+  printf '%s/Library/LaunchAgents/%s.plist' "${HOME}" "$(mr_label "${number}")"
 }
 
 # Path to runner N's combined stdout/stderr log.
