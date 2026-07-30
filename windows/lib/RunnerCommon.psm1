@@ -281,6 +281,119 @@ function Clear-StaleRunnerState {
     Unregister-Runner -RunnerHome $RunnerHome -TokenApiBase $TokenApiBase -Pat $Pat
 }
 
+function Clear-RunnerWorkspace {
+    <#
+    .SYNOPSIS
+        Clear the runner work directory, preserving the action and tool caches.
+    .DESCRIPTION
+        _actions (downloaded action repos) and _tool (the tool cache) live inside
+        the work directory but must survive: ephemeral runners restart after every
+        job, so deleting them makes every job re-download its actions and
+        re-install its toolchains.
+
+        Refuses an empty path, a filesystem root, or anything containing '..'.
+        This function deletes recursively, so the guard is the important part.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$WorkDirectory
+    )
+
+    if ([string]::IsNullOrWhiteSpace($WorkDirectory)) {
+        throw 'Refusing to clear an empty workspace path.'
+    }
+    if ($WorkDirectory -match '\.\.') {
+        throw "Refusing to clear a workspace path containing '..': $WorkDirectory"
+    }
+
+    $full = [System.IO.Path]::GetFullPath($WorkDirectory)
+    if ($full -eq [System.IO.Path]::GetPathRoot($full)) {
+        throw "Refusing to clear a filesystem root: $full"
+    }
+
+    if (-not (Test-Path -LiteralPath $full)) {
+        New-Item -ItemType Directory -Path $full -Force | Out-Null
+        return
+    }
+
+    $preserve = @('_actions', '_tool')
+    Get-ChildItem -LiteralPath $full -Force |
+        Where-Object { $preserve -notcontains $_.Name } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Invoke-RunnerBackoff {
+    <#
+    .SYNOPSIS
+        Sleep min(2^Attempt, 300) seconds so a persistent failure degrades.
+    .DESCRIPTION
+        The exponent is clamped to [0,9] BEFORE shifting. An unclamped shift
+        overflows: 1 shifted by 63 goes negative and by 64 wraps to 1, either of
+        which slips past the cap and turns a backoff into a busy-loop. 2^9 = 512
+        already exceeds the 300s cap, so clamping cannot change any real delay.
+
+        SleepAction is injectable so tests never actually wait.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSAvoidUsingWriteHost', '',
+        Justification = 'Write-Host is appropriate for operational logging when starting up a service.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$Attempt,
+        [scriptblock]$SleepAction = { param($Seconds) Start-Sleep -Seconds $Seconds }
+    )
+
+    $exponent = $Attempt
+    if ($exponent -lt 0) { $exponent = 0 }
+    if ($exponent -gt 9) { $exponent = 9 }
+
+    $delay = [math]::Min([math]::Pow(2, $exponent), 300)
+    $delay = [int]$delay
+
+    Write-Host "[runner] Backing off ${delay}s (attempt $Attempt)."
+    & $SleepAction $delay
+}
+
+function Register-RunnerEphemeral {
+    <#
+    .SYNOPSIS
+        Register the runner with GitHub as a single-use (ephemeral) runner.
+    .DESCRIPTION
+        Propagates a config.cmd failure rather than swallowing it — the caller's
+        loop decides whether to back off and retry.
+
+        Labels is an absolute value, not additive: a caller passing an operator
+        override completely replaces the derived set.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSAvoidUsingWriteHost', '',
+        Justification = 'Write-Host is appropriate for operational logging when starting up a service.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunnerHome,
+        [Parameter(Mandatory)][string]$RegistrationUrl,
+        [Parameter(Mandatory)][string]$Token,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Labels,
+        [Parameter(Mandatory)][string]$Group,
+        [Parameter(Mandatory)][string]$WorkDirectory
+    )
+
+    Write-Host "[runner] Configuring runner '$Name' -> $RegistrationUrl"
+    Invoke-RunnerConfigCommand -RunnerHome $RunnerHome -Arguments @(
+        '--unattended',
+        '--replace',
+        '--url', $RegistrationUrl,
+        '--token', $Token,
+        '--name', $Name,
+        '--labels', $Labels,
+        '--runnergroup', $Group,
+        '--work', $WorkDirectory,
+        '--ephemeral'
+    )
+}
+
 Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint, Get-RunnerToken,
     Invoke-RunnerConfigCommand, Get-DefaultRunnerLabels, Remove-RunnerStateFile,
-    Unregister-Runner, Clear-StaleRunnerState
+    Unregister-Runner, Clear-StaleRunnerState, Clear-RunnerWorkspace, Invoke-RunnerBackoff,
+    Register-RunnerEphemeral

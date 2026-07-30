@@ -253,3 +253,108 @@ Describe 'Clear-StaleRunnerState' {
         Test-Path -LiteralPath (Join-Path $script:RunnerHome '.runner') | Should -BeFalse
     }
 }
+
+Describe 'Clear-RunnerWorkspace' {
+    BeforeEach {
+        $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) ("wk-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:Work -Force | Out-Null
+    }
+    AfterEach {
+        Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'creates the directory when it does not exist' {
+        $fresh = Join-Path $script:Work 'brand-new'
+        Clear-RunnerWorkspace -WorkDirectory $fresh
+        Test-Path -LiteralPath $fresh | Should -BeTrue
+    }
+
+    It 'preserves _actions and _tool while removing everything else' {
+        foreach ($d in '_actions', '_tool', '_temp', 'acme-widgets') {
+            New-Item -ItemType Directory -Path (Join-Path $script:Work $d) -Force | Out-Null
+            New-Item -ItemType File -Path (Join-Path (Join-Path $script:Work $d) 'marker') -Force | Out-Null
+        }
+        Clear-RunnerWorkspace -WorkDirectory $script:Work
+        Test-Path -LiteralPath (Join-Path $script:Work '_actions/marker') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:Work '_tool/marker')    | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:Work '_temp')           | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:Work 'acme-widgets')    | Should -BeFalse
+    }
+
+    It 'removes loose files too' {
+        New-Item -ItemType File -Path (Join-Path $script:Work 'stray.log') -Force | Out-Null
+        Clear-RunnerWorkspace -WorkDirectory $script:Work
+        Test-Path -LiteralPath (Join-Path $script:Work 'stray.log') | Should -BeFalse
+    }
+
+    It 'refuses an empty path' {
+        { Clear-RunnerWorkspace -WorkDirectory '' } | Should -Throw -ExpectedMessage '*refus*'
+    }
+
+    It 'refuses a path containing ..' {
+        { Clear-RunnerWorkspace -WorkDirectory (Join-Path $script:Work '..') } |
+            Should -Throw -ExpectedMessage '*refus*'
+    }
+
+    It 'refuses a filesystem root' {
+        $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetTempPath())
+        { Clear-RunnerWorkspace -WorkDirectory $root } | Should -Throw -ExpectedMessage '*refus*'
+    }
+}
+
+Describe 'Invoke-RunnerBackoff' {
+    # The injected SleepAction writes to a $script:-scoped variable rather than a
+    # local: a scriptblock passed as a parameter does not share the It block's
+    # local scope, so `$local += $s` inside it would silently capture nothing and
+    # every assertion would compare against an empty value.
+    It 'computes 2 seconds for attempt 1' {
+        Invoke-RunnerBackoff -Attempt 1 -SleepAction { param($s) $script:Slept = $s }
+        $script:Slept | Should -Be 2
+    }
+    It 'computes 8 seconds for attempt 3' {
+        Invoke-RunnerBackoff -Attempt 3 -SleepAction { param($s) $script:Slept = $s }
+        $script:Slept | Should -Be 8
+    }
+    It 'caps at 300 seconds' {
+        Invoke-RunnerBackoff -Attempt 20 -SleepAction { param($s) $script:Slept = $s }
+        $script:Slept | Should -Be 300
+    }
+    It 'caps at 300 for an attempt that would overflow a shift' {
+        Invoke-RunnerBackoff -Attempt 64 -SleepAction { param($s) $script:Slept = $s }
+        $script:Slept | Should -Be 300
+    }
+    It 'treats a negative attempt as attempt 0' {
+        Invoke-RunnerBackoff -Attempt -5 -SleepAction { param($s) $script:Slept = $s }
+        $script:Slept | Should -Be 1
+    }
+}
+
+Describe 'Register-RunnerEphemeral' {
+    It 'passes unattended, replace, and ephemeral' {
+        Mock -ModuleName RunnerCommon Invoke-RunnerConfigCommand { }
+        Register-RunnerEphemeral -RunnerHome 'C:\r\1' -RegistrationUrl 'https://github.com/acme/w' `
+            -Token 'T' -Name 'runner-1' -Labels 'self-hosted,windows,x64' -Group 'Default' -WorkDirectory '_work'
+        Should -Invoke -ModuleName RunnerCommon Invoke-RunnerConfigCommand -Times 1 -ParameterFilter {
+            $Arguments -contains '--unattended' -and
+            $Arguments -contains '--replace' -and
+            $Arguments -contains '--ephemeral'
+        }
+    }
+
+    It 'passes the name, url, token, labels, group and work directory' {
+        Mock -ModuleName RunnerCommon Invoke-RunnerConfigCommand { }
+        Register-RunnerEphemeral -RunnerHome 'C:\r\1' -RegistrationUrl 'https://github.com/acme/w' `
+            -Token 'TOK-1' -Name 'runner-42' -Labels 'a,b' -Group 'gpu' -WorkDirectory 'D:\work'
+        Should -Invoke -ModuleName RunnerCommon Invoke-RunnerConfigCommand -Times 1 -ParameterFilter {
+            $Arguments -contains 'runner-42' -and $Arguments -contains 'TOK-1' -and
+            $Arguments -contains 'a,b' -and $Arguments -contains 'gpu' -and
+            $Arguments -contains 'D:\work'
+        }
+    }
+
+    It 'propagates a config.cmd failure' {
+        Mock -ModuleName RunnerCommon Invoke-RunnerConfigCommand { throw 'already configured' }
+        { Register-RunnerEphemeral -RunnerHome 'C:\r\1' -RegistrationUrl 'https://x' -Token 'T' `
+            -Name 'n' -Labels 'l' -Group 'g' -WorkDirectory 'w' } | Should -Throw
+    }
+}
