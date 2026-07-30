@@ -486,19 +486,57 @@ mr_render_plist() {
 
   mkdir -p "$(dirname "${out}")" "$(dirname "${log}")"
 
-  # `sed` with @@ delimiters: paths contain / so a / delimiter would break,
-  # and @@ cannot appear in plist XML we generate.
-  sed \
-    -e "s|@@LABEL@@|$(mr_label "${number}")|g" \
-    -e "s|@@SUPERVISOR@@|${supervisor}|g" \
-    -e "s|@@RUNNER_NUMBER@@|${number}|g" \
-    -e "s|@@RUNNER_DIR@@|$(mr_runner_dir "${number}")|g" \
-    -e "s|@@MR_ROOT@@|${MR_ROOT}|g" \
-    -e "s|@@PREFIX@@|${RUNNER_SERVICE_PREFIX:-com.ghrunner}|g" \
-    -e "s|@@PATH@@|${PATH}|g" \
-    -e "s|@@LOG@@|${log}|g" \
-    "${template}" > "${out}"
+  # DO NOT use sed here. Verified on bash 3.2.57:
+  #   value "a&b" -> sed emits "a@@X@@b"  (& means "the matched text")
+  #   value "a|b" -> sed: bad flag in substitute command  (delimiter collision)
+  # and because `> "${out}"` truncates before sed runs, the hard-error case
+  # destroys a previously-valid plist. Bash pattern substitution treats both
+  # characters literally. Render to a temp file and move it into place so a
+  # partial failure cannot leave a truncated plist.
+  tmp="${out}.tmp.$$"
+  : > "${tmp}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line//@@LABEL@@/${e_label}}"
+    line="${line//@@SUPERVISOR@@/${e_sup}}"
+    line="${line//@@RUNNER_NUMBER@@/${e_num}}"
+    line="${line//@@RUNNER_DIR@@/${e_dir}}"
+    line="${line//@@MR_ROOT@@/${e_root}}"
+    line="${line//@@PREFIX@@/${e_prefix}}"
+    line="${line//@@PATH@@/${e_path}}"
+    line="${line//@@LOG@@/${e_log}}"
+    printf '%s\n' "${line}" >> "${tmp}"
+  done < "${template}"
+
+  mv "${tmp}" "${out}"
 }
+```
+
+The `e_*` values are produced by escaping each interpolation once, up front, with:
+
+```bash
+# Escape XML metacharacters so an interpolated value cannot break the plist.
+# `&` MUST go first: escaping `<` first turns "a<b" into "a&lt;b", and the
+# later `&` pass would mangle that to "a&amp;lt;b". Verified on bash 3.2.57.
+# No backslash before `&` in the replacement — bash gives it no special
+# meaning, unlike sed.
+mr__xml_escape() {
+  local s="${1:-}"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  printf '%s' "${s}"
+}
+```
+
+`mr_render_plist` also rejects a non-absolute supervisor path, since launchd
+needs an absolute `ProgramArguments` entry and a relative one renders a
+plausible plist that only fails later, at load time:
+
+```bash
+  case "${supervisor}" in
+    /*) ;;
+    *)  echo "[runners] ERROR: supervisor path must be absolute: ${supervisor}" >&2; return 1 ;;
+  esac
 ```
 
 - [ ] **Step 5: Run the tests to verify they pass**
