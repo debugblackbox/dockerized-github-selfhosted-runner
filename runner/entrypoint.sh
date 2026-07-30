@@ -52,13 +52,18 @@ export RUNNER_WORKDIR
 
 # ── Start from a clean slate ──────────────────────────────────────────────────
 rc_clear_stale_config
+# shellcheck disable=SC2119  # intentionally called with no argument so it falls
+# back to $RUNNER_WORKDIR; the function's $1 is not the script's $1.
 rc_wipe_workspace
 
 # ── Register ──────────────────────────────────────────────────────────────────
 rc_configure "${RUNNER_NAME}"
 
 # ── Deregister on shutdown ────────────────────────────────────────────────────
-# shellcheck disable=SC2329  # invoked indirectly via `trap` below; shellcheck's
+# shellcheck disable=SC2329,SC2317  # invoked indirectly via `trap` below;
+# both IDs are listed because shellcheck 0.9.x reports this class as SC2317
+# while 0.11.x reports SC2329 — an unused disable is silently ignored, so
+# listing both keeps the file clean across versions. shellcheck's
 # reachability analysis misses trap-registered handlers when an unconditional
 # `exit` appears later in the script (a known false positive for this rule).
 cleanup() {
