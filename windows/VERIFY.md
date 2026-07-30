@@ -6,7 +6,18 @@ shipped ten defects found during development, and all three blocking ones were
 in exactly this layer — the seam between the CLI and the OS supervision
 mechanism. Expect to find problems here, and work through this list in order.
 
-Run from an **elevated** PowerShell 7 session.
+**This file is the tick-box record.** The narrative walkthrough — with the exact commands,
+expected output at each step, and a symptom→cause triage table — is in the README under
+[Step-by-step: testing on a real Windows machine](../README.md#step-by-step-testing-on-a-real-windows-machine).
+Follow that; use this to record what happened.
+
+**Do the README's Step 4 before anything creates a scheduled task.** Running
+`.\Supervisor.ps1 -Number 1 -MaxCycles 1 -EnvFile .\.env` by hand exercises the whole registration
+lifecycle against real GitHub without the task layer, so it splits the search space in half: if it
+works and the task-based run does not, the defect is in supervision, not in the contract. Steps 1–4
+need no Administrator rights.
+
+Steps 5 onward run from an **elevated** PowerShell 7 session.
 
 ## 1. Prerequisites
 
