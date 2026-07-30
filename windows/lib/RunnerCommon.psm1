@@ -393,7 +393,46 @@ function Register-RunnerEphemeral {
     )
 }
 
+function Read-RunnerEnvFile {
+    <#
+    .SYNOPSIS
+        Parse a KEY=VALUE credentials file into a hashtable.
+    .DESCRIPTION
+        The supervisor reads credentials from a file because a Windows service
+        does not inherit the operator's environment - the same reason the macOS
+        supervisor sources .env rather than relying on launchd.
+
+        Returns an empty hashtable when the file is absent, so a caller can
+        decide whether that is fatal.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $result = @{}
+    if (-not (Test-Path -LiteralPath $Path)) { return $result }
+
+    foreach ($line in (Get-Content -LiteralPath $Path)) {
+        $trimmed = $line.Trim()
+        if ($trimmed -eq '' -or $trimmed.StartsWith('#')) { continue }
+
+        $idx = $trimmed.IndexOf('=')
+        if ($idx -lt 1) { continue }
+
+        $key = $trimmed.Substring(0, $idx).Trim()
+        $value = $trimmed.Substring($idx + 1).Trim()
+        if ($value.Length -ge 2 -and
+            (($value.StartsWith('"') -and $value.EndsWith('"')) -or
+             ($value.StartsWith("'") -and $value.EndsWith("'")))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $result[$key] = $value
+    }
+
+    return $result
+}
+
 Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint, Get-RunnerToken,
     Invoke-RunnerConfigCommand, Get-DefaultRunnerLabels, Remove-RunnerStateFile,
     Unregister-Runner, Clear-StaleRunnerState, Clear-RunnerWorkspace, Invoke-RunnerBackoff,
-    Register-RunnerEphemeral
+    Register-RunnerEphemeral, Read-RunnerEnvFile
