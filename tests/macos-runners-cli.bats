@@ -72,6 +72,34 @@ teardown() {
   [[ "$output" == *"2 of 2 runner(s) failed to start"* ]] || return 1
 }
 
+@test "up twice in a row succeeds and is idempotent" {
+  run "${CLI}" up 2
+  [ "$status" -eq 0 ] || return 1
+  # launchctl bootstrap exits 5 on an already-loaded label, so `up` must
+  # bootout first or a re-run reports every healthy runner as failed.
+  run "${CLI}" up 2
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"2 runner(s) up"* ]] || return 1
+}
+
+@test "up boots out before bootstrapping so a changed plist reloads" {
+  "${CLI}" up 1
+  : > "${MR_STUB_LAUNCHCTL_LOG}"
+  "${CLI}" up 1
+  run cat "${MR_STUB_LAUNCHCTL_LOG}"
+  [[ "$output" == *"bootout gui/$(id -u)/com.ghrunner.test.1"* ]] || return 1
+}
+
+@test "start reports failures without aborting mid-fleet" {
+  "${CLI}" up 2
+  export MR_STUB_LAUNCHCTL_FAIL=1
+  run "${CLI}" start
+  [ "$status" -ne 0 ] || return 1
+  # Both runners attempted, not aborted after the first.
+  [[ "$output" == *"runner-1"* ]] || return 1
+  [[ "$output" == *"runner-2"* ]] || return 1
+}
+
 @test "stop disables every runner durably" {
   "${CLI}" up 2
   : > "${MR_STUB_LAUNCHCTL_LOG}"
@@ -100,6 +128,35 @@ teardown() {
   [ ! -f "${HOME}/Library/LaunchAgents/com.ghrunner.test.1.plist" ]
   [ ! -d "${MR_ROOT}/runner-1" ]
   [ ! -d "${MR_ROOT}/runner-2" ]
+}
+
+@test "down deregisters before destroying local state" {
+  "${CLI}" up 1
+  # `up` only provisions and bootstraps — actual registration happens inside
+  # the supervisor, which is not run by these CLI tests (launchctl is
+  # stubbed). Simulate a completed registration cycle so the runner looks
+  # live to `down`, the way it would after the real supervisor's first cycle.
+  touch "${MR_ROOT}/runner-1/.runner"
+  [ -f "${MR_ROOT}/runner-1/.runner" ] || return 1
+  : > "${RC_STUB_CURL_LOG}"
+  run "${CLI}" down
+  [ "$status" -eq 0 ] || return 1
+  run cat "${RC_STUB_CURL_LOG}"
+  [[ "$output" == *"remove-token"* ]] || return 1
+}
+
+@test "down without credentials warns instead of silently orphaning" {
+  "${CLI}" up 1
+  # See above: simulate a live-looking registration since `up` itself never
+  # runs config.sh.
+  touch "${MR_ROOT}/runner-1/.runner"
+  run env -u GITHUB_PAT -u GITHUB_OWNER \
+    MR_ROOT="${MR_ROOT}" HOME="${HOME}" PATH="${PATH}" \
+    RUNNER_SERVICE_PREFIX="${RUNNER_SERVICE_PREFIX}" \
+    MR_STUB_LAUNCHCTL_LOG="${MR_STUB_LAUNCHCTL_LOG}" \
+    "${CLI}" down
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"may remain registered"* ]] || return 1
 }
 
 @test "status reports each runner's state" {

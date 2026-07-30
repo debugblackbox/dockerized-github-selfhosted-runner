@@ -14,6 +14,12 @@ mr_test_setup() {
 
   export RUNNER_SERVICE_PREFIX="com.ghrunner.test"
 
+  # Hermetic against a real macos/.env on the machine running the tests: the
+  # CLI would otherwise source it and silently override whatever credentials
+  # (or absence of credentials) a test set up. Point at a path that never
+  # exists unless a test deliberately creates it.
+  export MR_ENV_FILE="${MR_TESTDIR}/no-such-env"
+
   export GITHUB_OWNER="acme"
   export GITHUB_REPO="widgets"
   export GITHUB_PAT="pat-123"

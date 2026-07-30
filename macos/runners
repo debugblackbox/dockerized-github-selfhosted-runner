@@ -20,11 +20,17 @@ MR_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # when the target is also passed as a shellcheck input file (see repo's
 # task-4 report for the confirmed single-file-invocation false positive).
 . "${MR_LIB_PATH:-${MR_SELF_DIR}/lib/macos-common.sh}"
+# shellcheck source=../lib/runner-common.sh
+# shellcheck disable=SC1091 # same false positive as above.
+. "${RC_LIB_PATH:-${MR_SELF_DIR}/../lib/runner-common.sh}"
 
-if [ -f "${MR_SELF_DIR}/.env" ]; then
+# Overridable so tests can point at a fixture (or a deliberately absent path)
+# instead of always picking up a real macos/.env on the machine running them.
+MR_ENV_FILE="${MR_ENV_FILE:-${MR_SELF_DIR}/.env}"
+if [ -f "${MR_ENV_FILE}" ]; then
   set -a
-  # shellcheck disable=SC1091  # operator-supplied, path known only at runtime
-  . "${MR_SELF_DIR}/.env"
+  # shellcheck disable=SC1090,SC1091  # operator-supplied, path known only at runtime
+  . "${MR_ENV_FILE}"
   set +a
 fi
 
@@ -60,9 +66,34 @@ mr_max_provisioned() {
   printf '%s' "${max}"
 }
 
-# Remove one runner entirely: disable, delete plist, delete directory.
+# Deregister runner N from GitHub before its local state is destroyed.
+# rc_deregister needs RUNNER_HOME and the derived URLs, and is always-0 — the
+# runner being already gone server-side is the normal case. Skipped when the
+# runner was never provisioned or credentials are absent, so `down` still works
+# without a .env.
+mr_deregister_runner() {
+  local number="$1"
+  local dir
+  dir="$(mr_runner_dir "${number}")"
+
+  if [ ! -f "${dir}/.runner" ]; then
+    return 0
+  fi
+  if [ -z "${GITHUB_OWNER:-}" ] || [ -z "${GITHUB_PAT:-}" ]; then
+    echo "[runners] WARN: no credentials available; runner-${number} may remain registered in GitHub." >&2
+    return 0
+  fi
+
+  RUNNER_HOME="${dir}"
+  export RUNNER_HOME
+  rc_derive_urls
+  rc_deregister
+}
+
+# Remove one runner entirely: deregister, disable, delete plist, delete directory.
 mr_remove_runner() {
   local number="$1"
+  mr_deregister_runner "${number}"
   mr_disable "${number}"
   rm -f "$(mr_plist_path "${number}")"
   rm -rf "$(mr_runner_dir "${number}")"
@@ -96,6 +127,10 @@ mr_cmd_up() {
   while [ "${n}" -le "${count}" ]; do
     mr_provision "${n}"
     mr_render_plist "${n}" "${MR_SELF_DIR}/supervisor.sh"
+    # launchctl bootstrap exits 5 on an already-loaded label, so a re-run of
+    # `up` (or a changed plist) must unload first — this bootout is what
+    # makes `up` idempotent and reload-safe.
+    mr_bootout "${n}"
     if mr_bootstrap "${n}"; then
       echo "[runners] runner-${n} started ($(mr_label "${n}"))."
     else
@@ -122,6 +157,7 @@ mr_cmd_stop() {
   local n=1
   while [ "${n}" -le "${max}" ]; do
     if [ -d "$(mr_runner_dir "${n}")" ]; then
+      mr_deregister_runner "${n}"
       mr_disable "${n}"
       echo "[runners] runner-${n} stopped and disabled across reboot."
     fi
@@ -137,13 +173,28 @@ mr_cmd_start() {
     return 0
   fi
   local n=1
+  local failed=0
   while [ "${n}" -le "${max}" ]; do
     if [ -f "$(mr_plist_path "${n}")" ]; then
-      mr_bootstrap "${n}"
-      echo "[runners] runner-${n} started."
+      # launchctl bootstrap exits 5 on an already-loaded label, so `start` on
+      # a partially-running fleet must unload first — this bootout is what
+      # makes `start` idempotent and reload-safe, and lets it keep going past
+      # a runner that was already up instead of dying under set -e.
+      mr_bootout "${n}"
+      if mr_bootstrap "${n}"; then
+        echo "[runners] runner-${n} started."
+      else
+        echo "[runners] ERROR: runner-${n} failed to start." >&2
+        failed=$(( failed + 1 ))
+      fi
     fi
     n=$(( n + 1 ))
   done
+
+  if [ "${failed}" -gt 0 ]; then
+    echo "[runners] ${failed} runner(s) failed to start." >&2
+    return 1
+  fi
 }
 
 mr_cmd_down() {

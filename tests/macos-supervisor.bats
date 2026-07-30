@@ -138,6 +138,36 @@ STUB
   [ ! -f "${RUNNER_DIR}/.runner" ]
 }
 
+@test "supervisor reads credentials from .env because launchd passes none" {
+  # launchd gives a job almost no environment. Run under `env -i` with only
+  # what the plist actually supplies, and assert the supervisor still registers.
+  cat > "${MR_TESTDIR}/dotenv" <<ENVFILE
+GITHUB_OWNER=acme
+GITHUB_REPO=widgets
+GITHUB_PAT=pat-from-env-file
+ENVFILE
+
+  run env -i \
+    PATH="${PATH}" \
+    HOME="${HOME}" \
+    MR_ROOT="${MR_ROOT}" \
+    RUNNER_SERVICE_PREFIX="${RUNNER_SERVICE_PREFIX}" \
+    MR_ENV_FILE="${MR_TESTDIR}/dotenv" \
+    RUNNER_WORKDIR="${RUNNER_WORKDIR}" \
+    RC_LIB_PATH="${RC_LIB_PATH}" \
+    MR_LIB_PATH="${MR_LIB_PATH}" \
+    RC_STUB_CURL_LOG="${RC_STUB_CURL_LOG}" \
+    RC_STUB_SLEEP_LOG="${RC_STUB_SLEEP_LOG}" \
+    RC_STUB_CONFIG_LOG="${RC_STUB_CONFIG_LOG}" \
+    MR_MAX_CYCLES=1 \
+    "${SUP}" 1
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"Configuring runner"* ]] || return 1
+  # Proves the token came from the .env file, not the ambient environment.
+  run cat "${RC_STUB_CONFIG_LOG}"
+  [[ "$output" == *"--token"* ]] || return 1
+}
+
 @test "supervisor does not deregister again after a completed cycle" {
   # Each cycle already deregisters. A second unconditional call at exit would
   # burn an extra remove-token request on every clean shutdown.

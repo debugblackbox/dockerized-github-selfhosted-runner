@@ -24,6 +24,20 @@ fi
 
 MR_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# launchd does not pass the bootstrapping shell's environment to a job, so the
+# CLI's `set -a; . .env` does NOT reach us — verified: an agent's environment
+# contains no GITHUB_* at all. Source it here instead. Deliberately NOT via the
+# plist's EnvironmentVariables: the plist is world-readable at 0644 in
+# ~/Library/LaunchAgents, and baking the PAT in would mean re-running `up` on
+# every token rotation.
+MR_ENV_FILE="${MR_ENV_FILE:-${MR_SELF_DIR}/.env}"
+if [ -f "${MR_ENV_FILE}" ]; then
+  set -a
+  # shellcheck disable=SC1090  # operator-supplied path, resolved at runtime
+  . "${MR_ENV_FILE}"
+  set +a
+fi
+
 # shellcheck source=lib/macos-common.sh
 # shellcheck disable=SC1091 # source= is correct; shellcheck only follows it
 # when the target is also passed as a shellcheck input file (see repo's
