@@ -79,4 +79,53 @@ function Resolve-RunnerEndpoint {
     }
 }
 
-Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint
+function Get-RunnerToken {
+    <#
+    .SYNOPSIS
+        Fetch a short-lived registration or removal token from the GitHub API.
+    .DESCRIPTION
+        Throws on any failure — an HTTP error, a missing token field, or a null
+        token. Callers that must tolerate failure wrap this in try/catch; the
+        bash version signals the same conditions with a non-zero return.
+
+        Failure messages deliberately exclude the PAT: they reach logs and CI
+        output. ValidateSet rejects a bad Kind before any request is made.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$TokenApiBase,
+        [Parameter(Mandatory)][string]$Pat,
+        [Parameter(Mandatory)][ValidateSet('registration', 'remove')][string]$Kind
+    )
+
+    $uri = "$TokenApiBase/$Kind-token"
+    $headers = @{
+        'Accept'               = 'application/vnd.github+json'
+        'Authorization'        = "Bearer $Pat"
+        'X-GitHub-Api-Version' = '2022-11-28'
+    }
+
+    try {
+        $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers
+    }
+    catch {
+        # Deliberately does not interpolate $Pat or the raw exception, which can
+        # echo request headers on some PowerShell versions.
+        throw "Failed to obtain a $Kind token from GitHub. Check GITHUB_PAT and the org/repo settings."
+    }
+
+    if (-not $response) {
+        throw "GitHub returned no usable $Kind token."
+    }
+
+    $token = $response.token
+
+    if ([string]::IsNullOrWhiteSpace($token)) {
+        throw "GitHub returned no usable $Kind token."
+    }
+
+    return $token
+}
+
+Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint, Get-RunnerToken

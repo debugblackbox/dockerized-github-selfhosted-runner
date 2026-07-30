@@ -62,3 +62,71 @@ Describe 'Resolve-RunnerEndpoint' {
         ($e.PSObject.Properties.Name | Sort-Object) -join ',' | Should -Be 'RegistrationUrl,TokenApiBase'
     }
 }
+
+Describe 'Get-RunnerToken' {
+    BeforeAll {
+        $script:Base = 'https://api.github.com/repos/acme/widgets/actions/runners'
+    }
+
+    It 'returns the token from a successful response' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ token = 'TOK-OK' } }
+        Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'registration' | Should -Be 'TOK-OK'
+    }
+
+    It 'requests the registration-token endpoint' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ token = 'T' } }
+        Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'registration' | Out-Null
+        Should -Invoke -ModuleName RunnerCommon Invoke-RestMethod -Times 1 -Exactly `
+            -ParameterFilter { $Uri -eq "$($script:Base)/registration-token" }
+    }
+
+    It 'requests the remove-token endpoint' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ token = 'T' } }
+        Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'remove' | Out-Null
+        Should -Invoke -ModuleName RunnerCommon Invoke-RestMethod -Times 1 -Exactly `
+            -ParameterFilter { $Uri -eq "$($script:Base)/remove-token" }
+    }
+
+    It 'sends the PAT as a bearer token and pins the API version' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ token = 'T' } }
+        Get-RunnerToken -TokenApiBase $script:Base -Pat 'secret-pat' -Kind 'registration' | Out-Null
+        Should -Invoke -ModuleName RunnerCommon Invoke-RestMethod -Times 1 -ParameterFilter {
+            $Headers['Authorization'] -eq 'Bearer secret-pat' -and
+            $Headers['X-GitHub-Api-Version'] -eq '2022-11-28' -and
+            $Method -eq 'Post'
+        }
+    }
+
+    It 'rejects an unknown kind before making any request' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ token = 'T' } }
+        { Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'banana' } | Should -Throw
+        Should -Invoke -ModuleName RunnerCommon Invoke-RestMethod -Times 0 -Exactly
+    }
+
+    It 'throws when the API call fails' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { throw 'HTTP 401' }
+        { Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'registration' } |
+            Should -Throw -ExpectedMessage '*registration token*'
+    }
+
+    It 'throws when the response has no token field' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ message = 'Bad credentials' } }
+        { Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'registration' } |
+            Should -Throw -ExpectedMessage '*token*'
+    }
+
+    It 'throws when the token field is null' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { @{ token = $null } }
+        { Get-RunnerToken -TokenApiBase $script:Base -Pat 'p' -Kind 'registration' } |
+            Should -Throw -ExpectedMessage '*token*'
+    }
+
+    It 'never includes the PAT in a failure message' {
+        Mock -ModuleName RunnerCommon Invoke-RestMethod { throw 'HTTP 401' }
+        $secret = 'ghp_neverlogthis'
+        $err = $null
+        try { Get-RunnerToken -TokenApiBase $script:Base -Pat $secret -Kind 'registration' }
+        catch { $err = $_.Exception.Message }
+        $err | Should -Not -BeLike "*$secret*"
+    }
+}
