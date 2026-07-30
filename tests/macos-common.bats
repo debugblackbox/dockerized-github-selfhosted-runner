@@ -242,3 +242,57 @@ teardown() {
   run mr_is_loaded 1
   [ "$status" -eq 1 ]
 }
+
+@test "mr_runner_version defaults to the pinned version" {
+  unset RUNNER_VERSION
+  run mr_runner_version
+  [ "$output" = "2.332.0" ]
+}
+
+@test "mr_runner_version honours an override" {
+  export RUNNER_VERSION="2.400.0"
+  run mr_runner_version
+  [ "$output" = "2.400.0" ]
+}
+
+@test "mr_download_url targets macOS and the host arch" {
+  run mr_download_url
+  [[ "$output" == *"actions-runner-osx-"* ]]
+  [[ "$output" == *".tar.gz"* ]]
+  case "$(uname -m)" in
+    arm64) [[ "$output" == *"osx-arm64"* ]] ;;
+    *)     [[ "$output" == *"osx-x64"*   ]] ;;
+  esac
+}
+
+@test "mr_provision installs from a local tarball without touching the network" {
+  local stage="${MR_TESTDIR}/stage"
+  mkdir -p "${stage}"
+  printf '#!/usr/bin/env bash\necho stub-config\n' > "${stage}/config.sh"
+  printf '#!/usr/bin/env bash\necho stub-run\n' > "${stage}/run.sh"
+  chmod +x "${stage}/config.sh" "${stage}/run.sh"
+  tar -czf "${MR_TESTDIR}/runner.tar.gz" -C "${stage}" .
+
+  export MR_TARBALL="${MR_TESTDIR}/runner.tar.gz"
+  run mr_provision 1
+  [ "$status" -eq 0 ]
+  [ -x "${MR_ROOT}/runner-1/config.sh" ]
+  [ -x "${MR_ROOT}/runner-1/run.sh" ]
+}
+
+@test "mr_provision is idempotent when already provisioned" {
+  mkdir -p "${MR_ROOT}/runner-2"
+  printf '#!/usr/bin/env bash\n' > "${MR_ROOT}/runner-2/config.sh"
+  chmod +x "${MR_ROOT}/runner-2/config.sh"
+  # No MR_TARBALL set: if it tried to download, it would fail.
+  run mr_provision 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already provisioned"* ]]
+}
+
+@test "mr_provision fails clearly when the tarball is missing" {
+  export MR_TARBALL="${MR_TESTDIR}/nope.tar.gz"
+  run mr_provision 3
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not found"* ]]
+}

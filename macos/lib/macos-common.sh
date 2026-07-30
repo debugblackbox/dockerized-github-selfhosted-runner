@@ -171,3 +171,64 @@ mr_is_loaded() {
   local number="${1:?mr_is_loaded requires a runner number}"
   launchctl print "$(mr_domain)/$(mr_label "${number}")" >/dev/null 2>&1
 }
+
+# Pinned runner version. Bump deliberately — a floating "latest" makes
+# fleet behaviour non-reproducible.
+mr_runner_version() {
+  printf '%s' "${RUNNER_VERSION:-2.332.0}"
+}
+
+# Download URL for the macOS runner tarball matching this host's architecture.
+mr_download_url() {
+  local arch
+  case "$(uname -m)" in
+    arm64|aarch64) arch="arm64" ;;
+    *)             arch="x64"   ;;
+  esac
+  printf 'https://github.com/actions/runner/releases/download/v%s/actions-runner-osx-%s-%s.tar.gz' \
+    "$(mr_runner_version)" "${arch}" "$(mr_runner_version)"
+}
+
+# Ensure runner N has its own copy of the runner distribution.
+# Idempotent: returns immediately if config.sh is already present.
+#   MR_TARBALL — install from this local archive instead of downloading.
+mr_provision() {
+  local number="${1:?mr_provision requires a runner number}"
+  local dir
+  local tarball
+  dir="$(mr_runner_dir "${number}")"
+
+  if [ -x "${dir}/config.sh" ]; then
+    echo "[runners] runner-${number} already provisioned."
+    return 0
+  fi
+
+  mkdir -p "${dir}"
+
+  if [ -n "${MR_TARBALL:-}" ]; then
+    if [ ! -f "${MR_TARBALL}" ]; then
+      echo "[runners] ERROR: MR_TARBALL not found: ${MR_TARBALL}" >&2
+      return 1
+    fi
+    tarball="${MR_TARBALL}"
+  else
+    tarball="${dir}/runner.tar.gz"
+    echo "[runners] Downloading runner $(mr_runner_version) for runner-${number} …"
+    if ! curl -fsSL "$(mr_download_url)" -o "${tarball}"; then
+      echo "[runners] ERROR: failed to download $(mr_download_url)" >&2
+      return 1
+    fi
+  fi
+
+  echo "[runners] Extracting runner distribution into ${dir} …"
+  tar -xzf "${tarball}" -C "${dir}"
+
+  if [ -z "${MR_TARBALL:-}" ]; then
+    rm -f "${tarball}"
+  fi
+
+  if [ ! -x "${dir}/config.sh" ]; then
+    echo "[runners] ERROR: extraction did not produce an executable config.sh in ${dir}" >&2
+    return 1
+  fi
+}
