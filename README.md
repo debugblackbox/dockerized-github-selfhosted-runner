@@ -7,12 +7,13 @@ Ephemeral, horizontally scalable GitHub Actions runners you can bring up with a 
 | Platform | Mechanism | Status |
 |---|---|---|
 | **Linux** | Docker containers, scaled with Compose | ✅ Available |
-| **macOS** | Native processes supervised by launchd | 🚧 Designed, not implemented |
+| **macOS** | Native processes supervised by launchd | ✅ Available |
 | **Windows** | Native processes as Windows services | 🚧 Designed, not implemented |
 
 macOS and Windows are specified in
-[docs/superpowers/specs/2026-07-30-multi-os-runners-design.md](docs/superpowers/specs/2026-07-30-multi-os-runners-design.md)
-but the code is not written yet — the commands in that document do not work today.
+[docs/superpowers/specs/2026-07-30-multi-os-runners-design.md](docs/superpowers/specs/2026-07-30-multi-os-runners-design.md).
+macOS is implemented — see [macOS runners](#macos-runners) below. Windows is not written yet — the
+Windows commands in that document do not work today.
 
 > [!NOTE]
 > macOS cannot run in a container (Apple licences macOS virtualisation only on Apple hardware, and
@@ -123,6 +124,86 @@ containers and deregisters from GitHub.
 ```bash
 docker compose up -d --build --force-recreate
 ```
+
+---
+
+## macOS runners
+
+Native processes supervised by launchd — macOS cannot run in a container, so
+there is no Docker involved on this platform.
+
+### Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| macOS on Apple Silicon or Intel | Runner arch is detected automatically |
+| `jq` | `brew install jq` — not present on a stock macOS |
+| Xcode Command Line Tools | Needed by most CI jobs |
+
+### Setup
+
+```bash
+cd macos && cp .env.example .env
+```
+
+Fill in `GITHUB_OWNER`, `GITHUB_REPO`, and `GITHUB_PAT`.
+
+### Commands
+
+| Task | Command |
+|---|---|
+| Start N runners | `./runners up 3` |
+| Change the count | `./runners up 5` |
+| Stop, and stay stopped across reboot | `./runners stop` |
+| Start again | `./runners start` |
+| Full teardown | `./runners down` |
+| Inspect | `./runners status` |
+| Follow a runner's log | `./runners logs 1` |
+
+`up N` is declarative: `up 1` when three are running tears the other two down.
+
+`stop` sets **both** switches — it stops the processes now and writes launchd's
+durable disable flag, so the runners stay down through a reboot until you run
+`start`. Stopping `launchctl bootout` alone would not survive a login.
+
+### Where things live
+
+| | Path |
+|---|---|
+| Runner directories | `~/actions-runners/runner-<n>/` |
+| Staged runtime | `~/actions-runners/.runtime/` |
+| launchd agents | `~/Library/LaunchAgents/com.ghrunner.<n>.plist` |
+| Logs | `~/Library/Logs/ghrunner/<n>.log` |
+
+### Why `up` stages a copy of itself outside the repo
+
+macOS TCC (Transparency, Consent and Control) denies launchd agents access to
+`~/Documents`, `~/Desktop`, and `~/Downloads` unless the agent has been granted
+Full Disk Access. If this repo lives under one of those directories, a plist
+whose `ProgramArguments` points at `macos/supervisor.sh` fails immediately with
+`Operation not permitted` and crash-loops forever — `launchctl`/`./runners
+status` still reports it as loaded, so the failure is not obvious.
+
+To avoid that, `up` copies `supervisor.sh`, both shared libraries, and `.env`
+into `~/actions-runners/.runtime/` — which is not TCC-protected — and points
+the plist there instead of into the repo.
+
+Consequence: **after changing `macos/supervisor.sh`, the libraries, or
+`.env`, re-run `./runners up N`** to re-stage. Editing the repo alone does not
+affect already-running agents. `~/actions-runners/.runtime/.env` holds a copy
+of the PAT at mode `600`; `./runners down` removes it.
+
+### Two things to know
+
+**Runners share the machine.** Unlike the Linux containers, native runners share
+Homebrew, the filesystem, and the login keychain. Each job gets a clean
+*workspace*, not a clean *machine*. Plan for periodic maintenance as caches and
+SDKs accumulate.
+
+**launchd agents need a logged-in user.** If this Mac reboots unattended and
+nobody logs in, the runners will not start. Headless operation needs launchd
+*daemons* in `/Library/LaunchDaemons` running as root, which changes file
+ownership and keychain access for jobs.
 
 ---
 

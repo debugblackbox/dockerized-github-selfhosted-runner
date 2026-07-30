@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@@LABEL@@</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>@@SUPERVISOR@@</string>
+        <string>@@RUNNER_NUMBER@@</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@@RUNNER_DIR@@</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>MR_ROOT</key>
+        <string>@@MR_ROOT@@</string>
+        <key>RUNNER_SERVICE_PREFIX</key>
+        <string>@@PREFIX@@</string>
+        <key>PATH</key>
+        <string>@@PATH@@</string>
+    </dict>
+
+    <!-- The supervised process is a long-lived supervisor LOOP, not the runner
+         itself. launchd therefore only needs to keep one process alive, and
+         KeepAlive is unconditional so a genuine crash is restarted. Restart
+         churn is bounded by ThrottleInterval. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>@@LOG@@</string>
+    <key>StandardErrorPath</key>
+    <string>@@LOG@@</string>
+
+    <key>ProcessType</key>
+    <string>Standard</string>
+</dict>
+</plist>

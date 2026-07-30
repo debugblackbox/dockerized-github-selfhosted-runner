@@ -33,8 +33,8 @@ teardown() {
 
 @test "entrypoint configures the runner on a clean start" {
   run "${RC_TESTDIR}/entrypoint.sh"
-  [[ "$output" == *"Configuring runner"* ]]
-  [[ "$output" != *"already configured"* ]]
+  [[ "$output" == *"Configuring runner"* ]] || return 1
+  [[ "$output" != *"already configured"* ]] || return 1
 }
 
 @test "entrypoint clears local config after run.sh exits" {
@@ -45,8 +45,8 @@ teardown() {
 @test "entrypoint configures cleanly three times in a row" {
   for _ in 1 2 3; do
     run "${RC_TESTDIR}/entrypoint.sh"
-    [[ "$output" == *"Configuring runner"* ]]
-    [[ "$output" != *"already configured"* ]]
+    [[ "$output" == *"Configuring runner"* ]] || return 1
+    [[ "$output" != *"already configured"* ]] || return 1
     [ ! -f "${RUNNER_HOME}/.runner" ]
   done
 }
@@ -54,9 +54,9 @@ teardown() {
 @test "entrypoint recovers from a hard kill that left stale config" {
   touch "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials"
   run "${RC_TESTDIR}/entrypoint.sh"
-  [[ "$output" == *"Stale local config found"* ]]
-  [[ "$output" == *"Configuring runner"* ]]
-  [[ "$output" != *"already configured"* ]]
+  [[ "$output" == *"Stale local config found"* ]] || return 1
+  [[ "$output" == *"Configuring runner"* ]] || return 1
+  [[ "$output" != *"already configured"* ]] || return 1
 }
 
 @test "entrypoint wipes the workspace between runs" {
@@ -102,7 +102,7 @@ STUB
   touch "${RC_TESTDIR}/run-stop"
 
   run cat "${RC_TESTDIR}/sigterm.log"
-  [[ "$output" == *"Received shutdown signal"* ]]
-  [[ "$output" == *"Done."* ]]
+  [[ "$output" == *"Received shutdown signal"* ]] || return 1
+  [[ "$output" == *"Done."* ]] || return 1
   [ ! -f "${RUNNER_HOME}/.runner" ]
 }
