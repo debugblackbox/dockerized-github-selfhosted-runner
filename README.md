@@ -8,13 +8,13 @@ Ephemeral, horizontally scalable GitHub Actions runners you can bring up with a 
 |---|---|---|
 | **Linux** | Docker containers, scaled with Compose | ✅ Available |
 | **macOS** | Native processes supervised by launchd | ✅ Available |
-| **Windows** | Native processes as Windows services | ⚠️ Implemented, integration unverified |
+| **Windows** | Native processes supervised by a Scheduled Task | ⚠️ Implemented, integration unverified |
 
 macOS and Windows are specified in
 [docs/superpowers/specs/2026-07-30-multi-os-runners-design.md](docs/superpowers/specs/2026-07-30-multi-os-runners-design.md).
 macOS is implemented — see [macOS runners](#macos-runners) below. Windows is implemented — see
-[Windows runners](#windows-runners) below — but no part of its service integration has ever been
-exercised; read [`windows/VERIFY.md`](windows/VERIFY.md) before relying on it.
+[Windows runners](#windows-runners) below — but no part of its scheduled-task integration has ever
+been exercised; read [`windows/VERIFY.md`](windows/VERIFY.md) before relying on it.
 
 > [!NOTE]
 > macOS cannot run in a container (Apple licences macOS virtualisation only on Apple hardware, and
@@ -210,23 +210,29 @@ ownership and keychain access for jobs.
 
 ## Windows runners
 
-Native processes managed as Windows services — Windows containers require a Windows Docker host,
-so this backend runs the runner binary directly, supervised by a service.
+Native processes supervised by a Scheduled Task — Windows containers require a Windows Docker
+host, so this backend runs the runner binary directly, supervised by a task that restarts the
+supervisor loop if it dies. It is a Scheduled Task rather than a Windows service because a
+`pwsh.exe` process cannot BE a service: Windows' Service Control Manager requires the started
+process to call `StartServiceCtrlDispatcher` and report `SERVICE_RUNNING` within
+`ServicesPipeTimeout` (~30s), which `pwsh.exe` never does — every start would fail with error 1053.
+A Scheduled Task has no such contract and runs as `NT AUTHORITY\SYSTEM`, so the ACL-protected
+`.env` stays readable.
 
 > [!CAUTION]
 > **No part of this backend has ever executed.** It was developed and unit-tested on macOS; there
 > is no Windows machine in the loop, and Docker's server here is Linux, so there is no Windows
 > container path either. The macOS backend shipped ten defects found only once it ran for real,
-> and all three blocking ones were in this same seam — between the CLI and the OS service manager.
-> Before relying on this backend, work through **[`windows/VERIFY.md`](windows/VERIFY.md)**, a
-> first-run checklist written on the assumption that it will surface real defects the same way.
+> and all three blocking ones were in this same seam — between the CLI and the OS supervision
+> mechanism. Before relying on this backend, work through **[`windows/VERIFY.md`](windows/VERIFY.md)**,
+> a first-run checklist written on the assumption that it will surface real defects the same way.
 
 ### Prerequisites
 
 | Requirement | Notes |
 |---|---|
-| Windows with PowerShell 7.x | Windows PowerShell 5.1 is not supported |
-| Elevated (Administrator) session | `up` and `down` create and delete Windows services |
+| Windows with PowerShell 7.3+ | Windows PowerShell 5.1 is not supported |
+| Elevated (Administrator) session | `up` and `down` create and delete scheduled tasks |
 
 ### Setup
 
@@ -250,12 +256,12 @@ Fill in `GITHUB_OWNER`, `GITHUB_REPO`, and `GITHUB_PAT`.
 | Follow a runner's log | `.\runners.ps1 logs -Number 1` |
 
 `up -Count N` is declarative: `up -Count 1` when three are running tears the other two down. `up`
-and `down` require an elevated session because they create and delete Windows services; `start`,
+and `down` require an elevated session because they create and delete scheduled tasks; `start`,
 `stop`, `status`, and `logs` do not.
 
-`stop` sets both switches — it stops the service now and sets its StartType to `Disabled`, so the
-runner stays down through a reboot until you run `start`. Stopping the service alone would not
-survive a reboot.
+`stop` sets both switches — it stops the task now and disables it, so the runner stays down through
+a reboot until you run `start`. Stopping the task alone would not survive a reboot: the task's
+`AtStartup` trigger would just start it again at next boot.
 
 ### Where things live
 
@@ -263,7 +269,7 @@ survive a reboot.
 |---|---|
 | Runner directories | `C:\actions-runners\runner-<n>\` |
 | Staged runtime | `C:\actions-runners\.runtime\` |
-| Windows services | `ghrunner-<n>` |
+| Scheduled tasks | `ghrunner-<n>` |
 | Logs | `C:\actions-runners\logs\<n>.log` |
 
 (`RUNNER_ROOT` overrides the `C:\actions-runners` prefix; `RUNNER_SERVICE_PREFIX` overrides
@@ -271,14 +277,14 @@ survive a reboot.
 
 ### Why `up` stages a copy of itself outside the repo
 
-A Windows service runs under its own account and cannot rely on reading the operator's profile
+The scheduled task runs as `NT AUTHORITY\SYSTEM` and cannot rely on reading the operator's profile
 directory — the same class of problem the macOS backend hit when TCC denied launchd access to the
 repo. So `up` copies `Supervisor.ps1`, both shared modules, and `.env` into
-`C:\actions-runners\.runtime\` and points each service there instead of into the repo.
+`C:\actions-runners\.runtime\` and points the task there instead of into the repo.
 
 Consequence: **after changing anything under `windows/`, or `.env`, re-run
 `.\runners.ps1 up -Count N`** to re-stage. Editing the repo alone does not affect already-running
-services. `C:\actions-runners\.runtime\.env` holds a copy of the PAT, restricted to Administrators
+tasks. `C:\actions-runners\.runtime\.env` holds a copy of the PAT, restricted to Administrators
 and SYSTEM; `.\runners.ps1 down` removes it.
 
 ### Two things to know

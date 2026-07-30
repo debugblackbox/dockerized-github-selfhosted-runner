@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+﻿#Requires -Version 7.3
 <#
 .SYNOPSIS
     PowerShell port of the shared runner registration lifecycle.
@@ -291,8 +291,12 @@ function Clear-RunnerWorkspace {
         job, so deleting them makes every job re-download its actions and
         re-install its toolchains.
 
-        Refuses an empty path, a filesystem root, or anything containing '..'.
-        This function deletes recursively, so the guard is the important part.
+        Refuses an empty path, a relative path, a filesystem root, or anything
+        containing '..'. This function deletes recursively, so the guard is
+        the important part. The rootedness check is the PowerShell analogue of
+        the bash guard's '/*/*' clause in rc_wipe_workspace: a relative path
+        would resolve against whatever the current directory happens to be at
+        the time, which is not a promise this function can make.
     #>
     [CmdletBinding()]
     param(
@@ -304,6 +308,9 @@ function Clear-RunnerWorkspace {
     }
     if ($WorkDirectory -match '\.\.') {
         throw "Refusing to clear a workspace path containing '..': $WorkDirectory"
+    }
+    if (-not [System.IO.Path]::IsPathRooted($WorkDirectory)) {
+        throw "Refusing to clear a relative workspace path: $WorkDirectory"
     }
 
     $full = [System.IO.Path]::GetFullPath($WorkDirectory)
@@ -402,6 +409,14 @@ function Read-RunnerEnvFile {
         does not inherit the operator's environment - the same reason the macOS
         supervisor sources .env rather than relying on launchd.
 
+        A trailing ' # comment' is stripped from an unquoted value, mirroring
+        what 'set -a; . .env' does in bash: a '#' preceded by whitespace ends
+        the value. A quoted value keeps everything between the quotes verbatim
+        - including a '#' - because the quotes already delimit it explicitly.
+        This runs BEFORE surrounding quotes are stripped, since stripping the
+        quotes first would make a quoted value indistinguishable from an
+        unquoted one.
+
         Returns an empty hashtable when the file is absent, so a caller can
         decide whether that is fatal.
     #>
@@ -421,9 +436,25 @@ function Read-RunnerEnvFile {
 
         $key = $trimmed.Substring(0, $idx).Trim()
         $value = $trimmed.Substring($idx + 1).Trim()
-        if ($value.Length -ge 2 -and
+
+        $isQuoted = $value.Length -ge 2 -and
             (($value.StartsWith('"') -and $value.EndsWith('"')) -or
-             ($value.StartsWith("'") -and $value.EndsWith("'")))) {
+             ($value.StartsWith("'") -and $value.EndsWith("'")))
+
+        if (-not $isQuoted) {
+            $hashIdx = -1
+            for ($i = 1; $i -lt $value.Length; $i++) {
+                if ($value[$i] -eq '#' -and [char]::IsWhiteSpace($value[$i - 1])) {
+                    $hashIdx = $i
+                    break
+                }
+            }
+            if ($hashIdx -ge 0) {
+                $value = $value.Substring(0, $hashIdx).TrimEnd()
+            }
+        }
+
+        if ($isQuoted) {
             $value = $value.Substring(1, $value.Length - 2)
         }
         $result[$key] = $value
@@ -432,7 +463,39 @@ function Read-RunnerEnvFile {
     return $result
 }
 
+function Import-RunnerEnvironment {
+    <#
+    .SYNOPSIS
+        Read a .env file and export any keys not already set into the process
+        environment.
+    .DESCRIPTION
+        Extracted so both runners.ps1 and Supervisor.ps1 share one exporter
+        instead of each keeping its own copy of the loop. Supervisor.ps1 used
+        to read .env into a local hashtable and hand-pick only the
+        GITHUB_*/RUNNER_LABELS/RUNNER_GROUP/RUNNER_NAME keys out of it, so
+        RUNNER_ROOT (and any future RUNNER_* the modules read) never reached
+        the process environment - the supervisor then looked for its runner
+        under the hardcoded default root instead of the operator's configured
+        one.
+
+        An existing environment variable is never overwritten: an operator's
+        explicit environment takes precedence over the file, matching
+        runners.ps1's existing behaviour.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $settings = Read-RunnerEnvFile -Path $Path
+    foreach ($k in $settings.Keys) {
+        if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($k))) {
+            Set-Item -Path "Env:$k" -Value $settings[$k]
+        }
+    }
+    return $settings
+}
+
 Export-ModuleMember -Function Assert-RunnerEnvironment, Resolve-RunnerEndpoint, Get-RunnerToken,
     Invoke-RunnerConfigCommand, Get-DefaultRunnerLabels, Remove-RunnerStateFile,
     Unregister-Runner, Clear-StaleRunnerState, Clear-RunnerWorkspace, Invoke-RunnerBackoff,
-    Register-RunnerEphemeral, Read-RunnerEnvFile
+    Register-RunnerEphemeral, Read-RunnerEnvFile, Import-RunnerEnvironment

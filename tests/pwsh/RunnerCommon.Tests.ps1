@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.3
 Set-StrictMode -Version Latest
 
 BeforeAll {
@@ -293,6 +293,15 @@ Describe 'Clear-RunnerWorkspace' {
 
     It 'refuses a path containing ..' {
         { Clear-RunnerWorkspace -WorkDirectory (Join-Path $script:Work '..') } |
+            Should -Throw -ExpectedMessage '*refus*'
+    }
+
+    It 'refuses a relative path' {
+        # N8: the bash guard (rc_wipe_workspace) requires an absolute path with
+        # at least two components ('/*/*'); a relative path resolves against
+        # whatever the current directory happens to be, which this function
+        # cannot promise, so it must be rejected before GetFullPath resolves it.
+        { Clear-RunnerWorkspace -WorkDirectory 'relative\_work' } |
             Should -Throw -ExpectedMessage '*refus*'
     }
 

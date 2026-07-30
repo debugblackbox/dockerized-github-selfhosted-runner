@@ -1,8 +1,8 @@
-#Requires -Version 7.0
+#Requires -Version 7.3
 Set-StrictMode -Version Latest
 
 BeforeAll {
-    $script:ModulePath = Join-Path $PSScriptRoot '..' '..' 'windows' 'lib' 'WindowsService.psm1'
+    $script:ModulePath = Join-Path $PSScriptRoot '..' '..' 'windows' 'lib' 'WindowsSupervision.psm1'
     Import-Module $script:ModulePath -Force
 }
 
@@ -31,13 +31,13 @@ Describe 'Path and naming helpers' {
         Get-RunnerDirectory -Number 3 | Should -Be (Join-Path $script:Root 'runner-3')
     }
 
-    It 'builds a service name from the prefix' {
-        Get-RunnerServiceName -Number 2 | Should -Be 'ghrunner-test-2'
+    It 'builds a task name from the prefix' {
+        Get-RunnerTaskName -Number 2 | Should -Be 'ghrunner-test-2'
     }
 
     It 'falls back to the ghrunner prefix' {
         Remove-Item Env:RUNNER_SERVICE_PREFIX
-        Get-RunnerServiceName -Number 2 | Should -Be 'ghrunner-2'
+        Get-RunnerTaskName -Number 2 | Should -Be 'ghrunner-2'
     }
 
     It 'builds a log path under the root' {
@@ -57,7 +57,7 @@ Describe 'Copy-RunnerRuntime' {
         New-Item -ItemType Directory -Path (Join-Path $script:Src 'lib') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:Src 'Supervisor.ps1') -Value '# supervisor'
         Set-Content -LiteralPath (Join-Path $script:Src 'lib/RunnerCommon.psm1') -Value '# rc'
-        Set-Content -LiteralPath (Join-Path $script:Src 'lib/WindowsService.psm1') -Value '# ws'
+        Set-Content -LiteralPath (Join-Path $script:Src 'lib/WindowsSupervision.psm1') -Value '# ws'
     }
     AfterEach {
         Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue
@@ -66,13 +66,13 @@ Describe 'Copy-RunnerRuntime' {
     }
 
     It 'stages the supervisor and both modules outside the source tree' {
-        # A Windows service runs under its own account and cannot rely on reading
+        # A scheduled task runs under its own account and cannot rely on reading
         # the operator's profile directory, so everything it needs is copied here.
         Copy-RunnerRuntime -SourceDirectory $script:Src
         $rt = Get-RunnerRuntimeDirectory
-        Test-Path -LiteralPath (Join-Path $rt 'Supervisor.ps1')           | Should -BeTrue
-        Test-Path -LiteralPath (Join-Path $rt 'lib/RunnerCommon.psm1')    | Should -BeTrue
-        Test-Path -LiteralPath (Join-Path $rt 'lib/WindowsService.psm1')  | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $rt 'Supervisor.ps1')             | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $rt 'lib/RunnerCommon.psm1')      | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $rt 'lib/WindowsSupervision.psm1') | Should -BeTrue
     }
 
     It 'stages .env when present' {

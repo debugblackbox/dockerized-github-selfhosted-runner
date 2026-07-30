@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.3
 <#
 .SYNOPSIS
     Manage a fleet of native Windows GitHub Actions runners.
@@ -6,11 +6,11 @@
     .\runners.ps1 up -Count N    provision, install, and start N runners (declarative)
     .\runners.ps1 start          start all provisioned runners
     .\runners.ps1 stop           stop now AND stay stopped across reboot
-    .\runners.ps1 down           deregister, then remove services and directories
+    .\runners.ps1 down           deregister, then remove scheduled tasks and directories
     .\runners.ps1 status         show per-runner state
     .\runners.ps1 logs -Number N tail runner N's log
 
-    'up' and 'down' create and delete Windows services and therefore require an
+    'up' and 'down' create and delete scheduled tasks and therefore require an
     elevated (Administrator) session.
 #>
 [CmdletBinding()]
@@ -31,33 +31,55 @@ $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $PSCommandPath
 Import-Module (Join-Path $here 'lib' 'RunnerCommon.psm1') -Force
-Import-Module (Join-Path $here 'lib' 'WindowsService.psm1') -Force
+Import-Module (Join-Path $here 'lib' 'WindowsSupervision.psm1') -Force
 
-$settings = Read-RunnerEnvFile -Path (Join-Path $here '.env')
-foreach ($k in $settings.Keys) {
-    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($k))) {
-        Set-Item -Path "Env:$k" -Value $settings[$k]
-    }
-}
+Import-RunnerEnvironment -Path (Join-Path $here '.env') | Out-Null
 
 function Assert-Elevated {
     if (-not (Test-Administrator)) {
-        throw 'This command creates or deletes Windows services and must be run from an elevated (Administrator) PowerShell session.'
+        throw 'This command creates or deletes scheduled tasks and must be run from an elevated (Administrator) PowerShell session.'
     }
 }
 
 function Get-ProvisionedNumbers {
+    <#
+    .SYNOPSIS
+        The set of already-provisioned runner numbers, always as an array.
+    .DESCRIPTION
+        Ends in a pipeline, which PowerShell unrolls: a single match becomes a
+        bare [int], and zero matches become $null. Either shape throws on
+        .Count under Set-StrictMode -Version Latest, which breaks
+        status/start/stop/down for exactly one runner - the first thing
+        VERIFY.md tells the operator to try after 'up -Count 1'.
+
+        Wrapping the pipeline in @(...) is NOT sufficient by itself: an array
+        written to a function's output stream is enumerated one element at a
+        time, so the caller's assignment re-collects it as a bare scalar for
+        one element, or as $null for zero - exactly the same collapse, just
+        moved one level up. The unary comma operator (',$numbers') is what
+        actually prevents that enumeration and lets an array of any size,
+        including zero or one, survive the function-return boundary intact.
+
+        Filtering with -match '^runner-\d+$' before the [int] cast means a
+        stray non-numeric 'runner-foo' directory is skipped rather than
+        throwing and taking down every command that calls this.
+    #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
         'PSUseSingularNouns', '',
         Justification = 'Numbers is plural because the function returns the set of provisioned runner numbers, not a single value. The name matches the content.')]
     param()
 
     $root = Get-RunnerRoot
-    if (-not (Test-Path -LiteralPath $root)) { return @() }
-    Get-ChildItem -LiteralPath $root -Directory -Filter 'runner-*' -ErrorAction SilentlyContinue |
-        ForEach-Object { [int]($_.Name -replace '^runner-', '') } |
-        Where-Object { $_ -gt 0 } |
-        Sort-Object
+    if (-not (Test-Path -LiteralPath $root)) { return , @() }
+
+    $numbers = @(
+        Get-ChildItem -LiteralPath $root -Directory -Filter 'runner-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^runner-\d+$' } |
+            ForEach-Object { [int]($_.Name -replace '^runner-', '') } |
+            Where-Object { $_ -gt 0 } |
+            Sort-Object
+    )
+    return , $numbers
 }
 
 function Install-RunnerDistribution {
@@ -117,7 +139,7 @@ function Remove-OneRunner {
         Write-Warning "No credentials available; runner-$RunnerNumber may remain registered in GitHub."
     }
 
-    Remove-RunnerService -Number $RunnerNumber
+    Remove-RunnerTask -Number $RunnerNumber
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host "[runners] Removed runner-$RunnerNumber."
 }
@@ -127,7 +149,7 @@ switch ($Command) {
         if ($Count -lt 1) { throw "'up' requires -Count with a positive integer." }
         Assert-Elevated
 
-        # Stage the runtime outside the repo: a service runs under its own
+        # Stage the runtime outside the repo: the task runs under its own
         # account and cannot rely on reading the operator's profile directory.
         Copy-RunnerRuntime -SourceDirectory $here
         $supervisor = Join-Path (Get-RunnerRuntimeDirectory) 'Supervisor.ps1'
@@ -140,9 +162,9 @@ switch ($Command) {
         for ($n = 1; $n -le $Count; $n++) {
             try {
                 Install-RunnerDistribution -RunnerNumber $n
-                Install-RunnerService -Number $n -SupervisorPath $supervisor
-                Start-RunnerService -Number $n
-                Write-Host "[runners] runner-$n started ($(Get-RunnerServiceName -Number $n))."
+                Install-RunnerTask -Number $n -SupervisorPath $supervisor
+                Start-RunnerTask -Number $n
+                Write-Host "[runners] runner-$n started ($(Get-RunnerTaskName -Number $n))."
             }
             catch {
                 Write-Warning "[runners] runner-$n failed to start: $($_.Exception.Message)"
@@ -159,7 +181,7 @@ switch ($Command) {
         if ($numbers.Count -eq 0) { Write-Host '[runners] No runners provisioned.'; break }
         $failed = 0
         foreach ($n in $numbers) {
-            try { Start-RunnerService -Number $n; Write-Host "[runners] runner-$n started." }
+            try { Start-RunnerTask -Number $n; Write-Host "[runners] runner-$n started." }
             catch { Write-Warning "[runners] runner-$n failed: $($_.Exception.Message)"; $failed++ }
         }
         if ($failed -gt 0) { throw "[runners] $failed runner(s) failed to start." }
@@ -169,7 +191,7 @@ switch ($Command) {
         $numbers = Get-ProvisionedNumbers
         if ($numbers.Count -eq 0) { Write-Host '[runners] No runners to stop.'; break }
         foreach ($n in $numbers) {
-            Stop-RunnerServiceDurably -Number $n
+            Stop-RunnerTaskDurably -Number $n
             Write-Host "[runners] runner-$n stopped and disabled across reboot."
         }
     }
@@ -184,16 +206,37 @@ switch ($Command) {
     }
 
     'status' {
+        # Get-ScheduledTask/-TaskInfo are Windows-only cmdlets from the
+        # ScheduledTasks module, which does not exist off-Windows at all -
+        # every row is wrapped so a missing module or a missing task
+        # degrades to the 'not installed' fallback instead of throwing and
+        # taking down every other runner's row with it.
         $numbers = Get-ProvisionedNumbers
         if ($numbers.Count -eq 0) { Write-Host '[runners] No runners provisioned.'; break }
         $numbers | ForEach-Object {
-            $name = Get-RunnerServiceName -Number $_
-            $svc = Get-Service -Name $name -ErrorAction SilentlyContinue
+            $name = Get-RunnerTaskName -Number $_
+            $state = 'not installed'
+            $enabled = '-'
+            $lastResult = '-'
+            try {
+                $task = Get-ScheduledTask -TaskName $name -ErrorAction Stop
+                $state = $task.State
+                $enabled = if ($task.State -eq 'Disabled') { 'No' } else { 'Yes' }
+                $info = Get-ScheduledTaskInfo -TaskName $name -ErrorAction SilentlyContinue
+                if ($info) { $lastResult = $info.LastTaskResult }
+            }
+            catch {
+                # Task not found, or ScheduledTasks unavailable entirely.
+                $state = 'not installed'
+                $enabled = '-'
+                $lastResult = '-'
+            }
             [pscustomobject]@{
-                Runner    = "runner-$_"
-                Service   = $name
-                Status    = if ($svc) { $svc.Status } else { 'not installed' }
-                StartType = if ($svc) { $svc.StartType } else { '-' }
+                Runner     = "runner-$_"
+                Task       = $name
+                State      = $state
+                Enabled    = $enabled
+                LastResult = $lastResult
             }
         } | Format-Table -AutoSize
     }

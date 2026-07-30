@@ -1,17 +1,18 @@
 # Windows backend: first-run verification
 
 Everything here was developed and unit-tested on macOS. **No part of the
-Windows service integration has ever executed.** The macOS backend shipped ten
-defects found during development, and all three blocking ones were in exactly
-this layer — the seam between the CLI and the OS service manager. Expect to find
-problems here, and work through this list in order.
+Windows scheduled-task integration has ever executed.** The macOS backend
+shipped ten defects found during development, and all three blocking ones were
+in exactly this layer — the seam between the CLI and the OS supervision
+mechanism. Expect to find problems here, and work through this list in order.
 
 Run from an **elevated** PowerShell 7 session.
 
 ## 1. Prerequisites
 
-- [ ] `pwsh --version` reports 7.x. Windows PowerShell 5.1 is not supported.
-- [ ] The session is elevated (`up`/`down` create and delete services).
+- [ ] `pwsh --version` reports 7.3 or later. Windows PowerShell 5.1 is not
+      supported.
+- [ ] The session is elevated (`up`/`down` create and delete scheduled tasks).
 - [ ] Execution policy allows the scripts, or invoke with
       `pwsh -ExecutionPolicy Bypass -File .\runners.ps1 ...`.
 
@@ -24,29 +25,36 @@ Copy-Item .env.example .env   # then fill in GITHUB_OWNER / GITHUB_REPO / GITHUB
 .\runners.ps1 status
 ```
 
-- [ ] `status` shows the service `Running` with StartType `Automatic`.
+- [ ] `status` shows the task `Ready` or `Running`, `Enabled` = `Yes`.
 - [ ] The runner appears under repo → Settings → Actions → Runners, labelled
       `self-hosted`, `windows`, and the host architecture.
 
 **If it does not appear**, check `C:\actions-runners\logs\1.log`. The failure to
-expect first, by analogy with macOS, is the service starting and dying
-repeatedly because it cannot read credentials — a service does not inherit the
-operator's environment. The supervisor is supposed to read
+expect first, by analogy with macOS, is the task starting and dying
+repeatedly because it cannot read credentials — a task running as SYSTEM does
+not inherit the operator's environment. The supervisor is supposed to read
 `C:\actions-runners\.runtime\.env` itself; confirm that file exists and that
-the service account can read it.
+SYSTEM can read it.
+
+If the log itself is empty or missing, check `Get-ScheduledTaskInfo -TaskName
+ghrunner-1` for `LastTaskResult`: a non-zero value there means the task never
+got far enough to write a transcript at all (e.g. `pwsh.exe` could not be
+found at the path baked into the task, or the argument string was malformed).
 
 ## 3. The specific things that were never tested
 
-- [ ] **Does the service receive what it needs?** Credentials come from the
+- [ ] **Does the task receive what it needs?** Credentials come from the
       staged `.env`, not the environment. If registration fails, this is the
       first suspect.
-- [ ] **Does the service survive a clean exit?** The supervisor loops, so the
-      service should stay `Running` across many jobs. If it stops after the
-      first job, the loop is exiting when it should not.
+- [ ] **Does the task survive a clean exit?** The supervisor loops, so the
+      task should stay `Running` across many jobs without re-registering as a
+      new task instance. If it exits after the first job, the loop is exiting
+      when it should not.
 - [ ] **Is `up` idempotent?** Run `.\runners.ps1 up -Count 1` twice. The second
       run must succeed, not report a failure for a healthy runner.
-- [ ] **Is `stop` durable?** Run `.\runners.ps1 stop`, confirm StartType is
-      `Disabled`, reboot, and confirm the runner does **not** come back until
+- [ ] **Is `stop` durable?** Run `.\runners.ps1 stop`, confirm
+      `Get-ScheduledTask -TaskName ghrunner-1` shows `State: Disabled`, reboot,
+      and confirm the runner does **not** come back until
       `.\runners.ps1 start`.
 - [ ] **Does `down` deregister?** Run `.\runners.ps1 down` and confirm the
       runner disappears from the GitHub UI rather than lingering as offline.
@@ -59,7 +67,16 @@ the service account can read it.
       long paths are enabled. If a checkout fails with a path error, enable
       long paths or move `RUNNER_ROOT` closer to the drive root.
 
-## 4. Report back
+## 4. Diagnostic commands
+
+| Question | Command |
+|---|---|
+| Does the task exist, and is it enabled? | `Get-ScheduledTask -TaskName ghrunner-1` |
+| Did the last run succeed? | `Get-ScheduledTaskInfo -TaskName ghrunner-1` (check `LastTaskResult`; `0` is success) |
+| What did the supervisor log? | `Get-Content C:\actions-runners\logs\1.log -Tail 50 -Wait`, or `.\runners.ps1 logs -Number 1` |
+| Visual inspection | Task Scheduler (`taskschd.msc`) → Task Scheduler Library → `ghrunner-1` |
+
+## 5. Report back
 
 Note which steps failed and paste the relevant log lines. Each failure is a
 real defect in this backend, not operator error.

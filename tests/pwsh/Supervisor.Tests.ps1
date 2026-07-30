@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.3
 Set-StrictMode -Version Latest
 
 BeforeAll {
@@ -52,5 +52,71 @@ Describe 'Read-RunnerEnvFile' {
 
     It 'returns an empty map when the file is absent' {
         (Read-RunnerEnvFile -Path (Join-Path $script:Dir 'nope')).Keys.Count | Should -Be 0
+    }
+
+    It 'strips a trailing comment' {
+        $f = Join-Path $script:Dir '.env'
+        Set-Content -LiteralPath $f -Value @('GITHUB_PAT=ghp_abc          # never commit this')
+        (Read-RunnerEnvFile -Path $f)['GITHUB_PAT'] | Should -Be 'ghp_abc'
+    }
+
+    It 'keeps a hash that is part of the value' {
+        $f = Join-Path $script:Dir '.env'
+        Set-Content -LiteralPath $f -Value @('GITHUB_PAT=abc#def')
+        (Read-RunnerEnvFile -Path $f)['GITHUB_PAT'] | Should -Be 'abc#def'
+    }
+
+    It 'keeps a hash inside a quoted value' {
+        $f = Join-Path $script:Dir '.env'
+        Set-Content -LiteralPath $f -Value @('GITHUB_PAT="abc # def"')
+        (Read-RunnerEnvFile -Path $f)['GITHUB_PAT'] | Should -Be 'abc # def'
+    }
+
+    It 'parses the shipped .env.example without leaking comments into values' {
+        # Regression guard: .env.example is documentation that is also parsed,
+        # and the two drifted silently once already.
+        $example = Join-Path $PSScriptRoot '..' '..' 'windows' '.env.example'
+        $h = Read-RunnerEnvFile -Path $example
+        foreach ($k in $h.Keys) {
+            $h[$k] | Should -Not -BeLike '*#*'
+        }
+    }
+}
+
+Describe 'Import-RunnerEnvironment' {
+    BeforeEach {
+        Import-Module $script:Common -Force
+        $script:Dir = Join-Path ([System.IO.Path]::GetTempPath()) ("env-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:Dir -Force | Out-Null
+    }
+    AfterEach {
+        Remove-Item -LiteralPath $script:Dir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item Env:RUNNER_ROOT -ErrorAction SilentlyContinue
+    }
+
+    It 'exports a key present only in the .env file into the process environment' {
+        # Regression guard for B4: Supervisor.ps1 used to read .env into a local
+        # hashtable and hand-pick only a few keys out of it, so RUNNER_ROOT never
+        # reached the process environment and the supervisor looked for its
+        # runner under the hardcoded default root instead of the configured one.
+        Remove-Item Env:RUNNER_ROOT -ErrorAction SilentlyContinue
+        $f = Join-Path $script:Dir '.env'
+        Set-Content -LiteralPath $f -Value @('RUNNER_ROOT=D:\custom-root')
+        Import-RunnerEnvironment -Path $f | Out-Null
+        $env:RUNNER_ROOT | Should -Be 'D:\custom-root'
+    }
+
+    It 'does not override an already-set environment variable' {
+        $env:RUNNER_ROOT = 'D:\operator-set'
+        $f = Join-Path $script:Dir '.env'
+        Set-Content -LiteralPath $f -Value @('RUNNER_ROOT=D:\from-file')
+        Import-RunnerEnvironment -Path $f | Out-Null
+        $env:RUNNER_ROOT | Should -Be 'D:\operator-set'
+    }
+
+    It 'returns the parsed settings hashtable' {
+        $f = Join-Path $script:Dir '.env'
+        Set-Content -LiteralPath $f -Value @('GITHUB_OWNER=acme')
+        (Import-RunnerEnvironment -Path $f)['GITHUB_OWNER'] | Should -Be 'acme'
     }
 }
