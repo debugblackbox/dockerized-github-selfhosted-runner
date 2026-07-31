@@ -121,3 +121,51 @@ jobs:
         run: |
           docker run --rm --entrypoint sh dbwrap-gh-runner:latest \
             -c 'test -f /usr/local/lib/runner-common.sh && echo "library present"'
+
+  pwsh-unit:
+    name: PowerShell unit tests (cross-platform)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pester and PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Install-Module Pester -MinimumVersion 6.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+      - name: Run Pester
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 6.0.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'tests/pwsh'
+          $c.Run.Exit = $true
+          $c.Should.ErrorAction = 'Stop'
+          $c.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $c
+      - name: Lint
+        shell: pwsh
+        run: |
+          $f = Invoke-ScriptAnalyzer -Path windows/ -Recurse -Severity Warning,Error
+          if ($f) { $f | Format-Table -AutoSize | Out-String | Write-Host; throw "PSScriptAnalyzer found $($f.Count) issue(s)" }
+          'clean'
+
+  windows-unit:
+    name: PowerShell unit tests (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pester
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Install-Module Pester -MinimumVersion 6.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
+      - name: Run Pester
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 6.0.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'tests/pwsh'
+          $c.Run.Exit = $true
+          $c.Should.ErrorAction = 'Stop'
+          Invoke-Pester -Configuration $c
