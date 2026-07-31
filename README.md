@@ -8,13 +8,12 @@ Ephemeral, horizontally scalable GitHub Actions runners you can bring up with a 
 |---|---|---|
 | **Linux** | Docker containers, scaled with Compose | ✅ Available |
 | **macOS** | Native processes supervised by launchd | ✅ Available |
-| **Windows** | Native processes supervised by a Scheduled Task | ⚠️ Implemented, integration unverified |
+| **Windows** | Native processes supervised by a Scheduled Task | ✅ Available |
 
 macOS and Windows are specified in
 [docs/superpowers/specs/2026-07-30-multi-os-runners-design.md](docs/superpowers/specs/2026-07-30-multi-os-runners-design.md).
-macOS is implemented — see [macOS runners](#macos-runners) below. Windows is implemented — see
-[Windows runners](#windows-runners) below — but no part of its scheduled-task integration has ever
-been exercised; read [`windows/VERIFY.md`](windows/VERIFY.md) before relying on it.
+Both are implemented and verified on real hardware — see [macOS runners](#macos-runners) and
+[Windows runners](#windows-runners) below.
 
 > [!NOTE]
 > macOS cannot run in a container (Apple licences macOS virtualisation only on Apple hardware, and
@@ -219,15 +218,13 @@ process to call `StartServiceCtrlDispatcher` and report `SERVICE_RUNNING` within
 A Scheduled Task has no such contract and runs as `NT AUTHORITY\SYSTEM`, so the ACL-protected
 `.env` stays readable.
 
-> [!CAUTION]
-> **No part of this backend has ever executed.** It was developed and unit-tested on macOS; there
-> is no Windows machine in the loop, and Docker's server here is Linux, so there is no Windows
-> container path either. The macOS backend shipped ten defects found only once it ran for real,
-> and all three blocking ones were in this same seam — between the CLI and the OS supervision
-> mechanism. Before relying on this backend, work through **[`windows/VERIFY.md`](windows/VERIFY.md)**,
-> a first-run checklist written on the assumption that it will surface real defects the same way.
+> [!NOTE]
+> **Verified on a real Windows machine on 2026-07-31**, using the walkthrough below. This backend
+> was developed and unit-tested on macOS, so until that run no part of its scheduled-task
+> integration had ever executed; earlier revisions of this section carried a warning to that
+> effect. It no longer applies.
 
-### Step-by-step: testing on a real Windows machine
+### Step-by-step: first run on a Windows machine
 
 Follow these in order. Each step is cheap and narrows the problem before the next one gets
 expensive. **Steps 1–4 need no Administrator rights and touch nothing on the machine** — do them
@@ -442,19 +439,18 @@ runner should have **disappeared** from the GitHub UI, not lingered as offline.
 | `logs -Number 1` says no log | The task never started, or the transcript could not open | `LastTaskResult` non-zero means it never ran far enough to log |
 | `status` throws | A PowerShell version difference | Report the full error and `$PSVersionTable.PSVersion` |
 | Job fails on checkout with a path error | `MAX_PATH` (260 chars) | Enable long paths, or set `RUNNER_ROOT` nearer the drive root |
-| Second `up` reports failures | Idempotency regression | Paste the output; this is a known risk area |
+| Second `up` reports failures | Idempotency regression | Paste the output — `up` is meant to succeed on an already-healthy fleet |
 
-#### What to send back
+#### What to include in a bug report
 
-For any failure: the command, its full output, `$PSVersionTable.PSVersion`, and
+The command, its full output, `$PSVersionTable.PSVersion`, and
 
 ```powershell
 Get-ScheduledTaskInfo -TaskName ghrunner-1 | Format-List; Get-Content C:\actions-runners\logs\1.log -Tail 60
 ```
 
-Every failure here is a defect in this backend, not operator error —
-[`windows/VERIFY.md`](windows/VERIFY.md) has the tick-box version of this walkthrough for recording
-results.
+[`windows/VERIFY.md`](windows/VERIFY.md) has the tick-box version of this walkthrough, useful for
+recording a first run on a new machine.
 
 ### Prerequisites
 

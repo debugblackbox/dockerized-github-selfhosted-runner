@@ -1,14 +1,15 @@
 # Windows backend: first-run verification
 
-Everything here was developed and unit-tested on macOS. **No part of the
-Windows scheduled-task integration has ever executed.** The macOS backend
-shipped ten defects found during development, and all three blocking ones were
-in exactly this layer — the seam between the CLI and the OS supervision
-mechanism. Expect to find problems here, and work through this list in order.
+This backend was **verified end-to-end on a real Windows machine on 2026-07-31**.
+Until that run, none of the scheduled-task integration had ever executed — it was
+developed and unit-tested on macOS — so this checklist was written expecting to find
+defects. Keep using it when bringing up a *new* machine: the layer it covers is the
+seam between the CLI and the OS supervision mechanism, which is where all three
+blocking macOS defects lived.
 
 **This file is the tick-box record.** The narrative walkthrough — with the exact commands,
 expected output at each step, and a symptom→cause triage table — is in the README under
-[Step-by-step: testing on a real Windows machine](../README.md#step-by-step-testing-on-a-real-windows-machine).
+[Step-by-step: first run on a Windows machine](../README.md#step-by-step-first-run-on-a-windows-machine).
 Follow that; use this to record what happened.
 
 **Do the README's Step 4 before anything creates a scheduled task.** Running
@@ -52,7 +53,11 @@ ghrunner-1` for `LastTaskResult`: a non-zero value there means the task never
 got far enough to write a transcript at all (e.g. `pwsh.exe` could not be
 found at the path baked into the task, or the argument string was malformed).
 
-## 3. The specific things that were never tested
+## 3. The things worth re-checking on a new machine
+
+These are the machine-dependent behaviours — the ones a passing unit suite cannot
+speak to, and the most likely to differ on a host with a different Windows build,
+policy, or drive layout.
 
 - [ ] **Does the task receive what it needs?** Credentials come from the
       staged `.env`, not the environment. If registration fails, this is the
@@ -89,5 +94,6 @@ found at the path baked into the task, or the argument string was malformed).
 
 ## 5. Report back
 
-Note which steps failed and paste the relevant log lines. Each failure is a
-real defect in this backend, not operator error.
+Note which steps failed and paste the relevant log lines. This checklist passed in
+full on 2026-07-31, so a failure is either a genuine regression or a difference in
+the machine — not operator error.
