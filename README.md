@@ -65,11 +65,19 @@ Only needed once, or after changing the `Dockerfile` or `entrypoint.sh`.
 
 **3. Start runners**
 
+Set `RUNNER_COUNT` in `.env` (it defaults to 2), then:
+
+```bash
+docker compose up -d
+```
+
+That many independent containers, each registering as its own runner in GitHub.
+
+For a one-off count without editing `.env`:
+
 ```bash
 docker compose up -d --scale runner=3
 ```
-
-Three independent containers, each registering as its own runner in GitHub.
 
 **4. Verify**
 
@@ -87,11 +95,18 @@ Then check your repo → *Settings* → *Actions* → *Runners*.
 
 | Task | Command |
 |---|---|
-| Start N runners | `docker compose up -d --scale runner=N` |
-| Change the count live | `docker compose up -d --scale runner=5` |
-| Default count (2) | `docker compose up -d` |
+| Start the count from `.env` | `docker compose up -d` |
+| Change the persistent count | edit `RUNNER_COUNT` in `.env`, then `docker compose up -d` |
+| One-off count, ignoring `.env` | `docker compose up -d --scale runner=5` |
 
-Scaling is declarative — `--scale runner=1` when three are running will tear two down.
+Scaling is declarative either way — going from three to one tears two down.
+
+`--scale` wins over `RUNNER_COUNT` when both are given, and it is not sticky: the next
+`docker compose up -d` without `--scale` returns the fleet to `RUNNER_COUNT`. Use `.env` for the
+size you actually want to run, and `--scale` to deviate from it temporarily.
+
+A non-numeric `RUNNER_COUNT` fails immediately with a `strconv.Atoi` error rather than starting
+zero runners, so a typo cannot silently empty the fleet.
 
 ### Lifecycle
 

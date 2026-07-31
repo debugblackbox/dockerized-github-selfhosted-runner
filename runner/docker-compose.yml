@@ -1,7 +1,7 @@
 # ── Docker Compose for self-hosted GitHub Actions Runners ──────────────
 #
-# 2 runners start by default (replicas: 2, below).
-# Override count:  docker compose up --scale runner=N -d
+# Runner count:    set RUNNER_COUNT in .env (defaults to 2)
+# One-off count:   docker compose up -d --scale runner=N   (overrides RUNNER_COUNT)
 # Stop all:        docker compose down
 #
 # Copy .env.example → .env and fill in your values before starting.
@@ -44,7 +44,14 @@ services:
 
     # Prevent a runaway runner from consuming all memory on the host
     deploy:
-      replicas: 2
+      # Fleet size. Set RUNNER_COUNT in .env to make the count persistent, so a
+      # plain `docker compose up -d` brings up the size you want without having
+      # to remember `--scale`. An explicit `--scale runner=N` still wins.
+      #
+      # Compose interpolates this and casts it to an integer: a non-numeric
+      # value fails at config time with a strconv.Atoi error rather than
+      # silently becoming 0, and an empty value falls through to the 2 below.
+      replicas: ${RUNNER_COUNT:-2}
       resources:
         limits:
           cpus: "2.0" # max 2 cores per runner — adjust to taste
